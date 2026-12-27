@@ -18,12 +18,12 @@ class Fight(private val bf: BattleField) {
     private val rng get() = bf.rng
     private val strategies get() = bf.strategies
 
-    private fun charPtr(u: Long) = Characters.addr(mem, mem.u16(u))
-    private fun charId(cp: Long) = ((cp - mem.u32(Characters.PTR)) / Characters.SIZE).toInt()
+    internal fun charPtr(u: Long) = Characters.addr(mem, mem.u16(u))
+    internal fun charId(cp: Long) = ((cp - mem.u32(Characters.PTR)) / Characters.SIZE).toInt()
     private fun pos(u: Long) = mem.u8(u + 6) or (mem.u8(u + 7) shl 8)
     private fun unit(slot: Int) = Units.unit(slot and 0xff)
     private fun percent(a: Long, b: Long) = CombatStats.percent(a, b)
-    private fun gap(s: String) = bf.gapNote(s)
+    internal fun gap(s: String) = bf.gapNote(s)
 
     // ---- 戰鬥物件欄位 ----
     private fun attackerSlot() = mem.u8(F)
@@ -472,7 +472,7 @@ class Fight(private val bf: BattleField) {
     }
 
     /** 0x42104F(值, 不加倍, 物件)：值 × (100 + 裝備經驗加成 0x407FAA) %；不加倍 = 0 或 [0x505FBC] ≠ 0 時再 0x403D5A。 */
-    private fun expBonus(cp: Long, v: Long, noDouble: Boolean, obj: Long): Long {
+    internal fun expBonus(cp: Long, v: Long, noDouble: Boolean, obj: Long): Long {
         val r = percent(v, (Equipment.bonus(mem, charId(cp), 8) and 0xff) + 0x64L)
         if (noDouble && mem.u8(0x505FBCL) == 0) return r
         var x = r
@@ -510,10 +510,10 @@ class Fight(private val bf: BattleField) {
     }
 
     /** 0x403262：[0x505FDC] = 0、或 [0x4CE24B] = 1、或 [0x500AF1] = 1。 */
-    private fun normalMode() = mem.u8(0x505FDCL) == 0 || mem.u8(0x4CE24BL) == 1 || mem.u8(0x500AF1L) == 1
+    internal fun normalMode() = mem.u8(0x505FDCL) == 0 || mem.u8(0x4CE24BL) == 1 || mem.u8(0x500AF1L) == 1
 
     /** 0x4067CE(道具)：道具資料 +0x11 → 武器類別（0x5C → 9、< 0x1A → 表 0x40684F、0x20–0x28、0xFE → 10，其他 0xFF）。 */
-    private fun weaponType(id: Int): Int {
+    internal fun weaponType(id: Int): Int {
         val v = mem.u8(ITEMS + 0x19L * id + 0x11)
         return when {
             v == 0x5C -> 9
@@ -548,7 +548,7 @@ class Fight(private val bf: BattleField) {
     // ---- 五維經驗（表 0x508000，每個武將 10 bytes = 5 個 word） ----
 
     /** 0x42ACD2(武將, 模式)：武將 < 0x66 而且（模式 1 或已入隊）→ 表位址，否則 -1。 */
-    private fun fiveTable(ch: Long, mode: Int): Long {
+    internal fun fiveTable(ch: Long, mode: Int): Long {
         val c = (ch and 0xffff).toInt()
         if (c >= 0x66) return -1
         if (mode != 1 && mem.u8(Characters.addr(mem, c) + 0x2A) == 0xFF) return -1
@@ -559,7 +559,7 @@ class Fight(private val bf: BattleField) {
      * 0x42AB8E(量, 表, 武將資料, 項)：五維 < 0xFF 時，表[項] += 量 + 特效 (0x45, 0x3A)（[0x500E9A] = 1 時量 ×2 或略過），
      * 在場而且 [0x501B00 + 格] ≠ 0 再加量。
      */
-    private fun addFive(amount0: Int, table: Long, cp: Long, idx: Int) {
+    internal fun addFive(amount0: Int, table: Long, cp: Long, idx: Int) {
         if (mem.u8(cp + 0x21 + idx) >= 0xFF) return
         var amount = amount0
         val e = if (mem.u8(Effects.GAME_MODE) == 3) effects.check(cp, 0x45, 0x3A, 1, 0).eax else effects.character(cp, 0x45, 0x3A, 1, 0).eax
@@ -575,7 +575,7 @@ class Fight(private val bf: BattleField) {
     }
 
     /** 0x477ADC：武將在場（狀態 ≠ 0）的格號。 */
-    private fun unitOfChar(cp: Long): Int {
+    internal fun unitOfChar(cp: Long): Int {
         val c = charId(cp)
         if (mem.u8(Effects.GAME_MODE) != 3) return 0xFF
         var s = 0
@@ -596,7 +596,7 @@ class Fight(private val bf: BattleField) {
     }
 
     /** 0x42A9C4(武將, 1)：五項各 +1（打倒時）。 */
-    private fun fiveAll(ch: Long) {
+    internal fun fiveAll(ch: Long) {
         val t = fiveTable(ch, 0)
         if (t < 0) return
         val cp = Characters.addr(mem, (ch and 0xfff).toInt())
@@ -637,19 +637,24 @@ class Fight(private val bf: BattleField) {
         val (from, to) = if (k == 0) 0 to 3 else 3 to 5
         for (j in from until to) {
             val idx = mem.u8(0x41A139L + j)
-            if (mem.u8(0x505FA8L) == 0) continue
-            while (true) {
-                if ((1 shl idx) and mem.u8(cp + 2) == 0) break
-                val v = mem.u8(cp + 0x21 + idx)
-                if (v >= 0x6E) break
-                val need = if (v < 0x50) 0x32 else (v - 0x4F) * 10 + 0x37
-                val p = t + 2L * idx
-                if (mem.u16(p) < need) break
-                mem.setU16(p, (mem.u16(p) - need).toLong())
-                mem.setU8(cp + 0x21 + idx, v + 1)
-                gap("0x43A409 五維成長後重算")
-                if (mem.u8(0x501A74L) == 0) break
-            }
+            growIdx(t, cp, idx)
+        }
+    }
+
+    /** 0x423F4B(表, 武將資料, 項)：見 0x42AB32。 */
+    internal fun growIdx(t: Long, cp: Long, idx: Int) {
+        if (mem.u8(0x505FA8L) == 0) return
+        while (true) {
+            if ((1 shl idx) and mem.u8(cp + 2) == 0) break
+            val v = mem.u8(cp + 0x21 + idx)
+            if (v >= 0x6E) break
+            val need = if (v < 0x50) 0x32 else (v - 0x4F) * 10 + 0x37
+            val p = t + 2L * idx
+            if (mem.u16(p) < need) break
+            mem.setU16(p, (mem.u16(p) - need).toLong())
+            mem.setU8(cp + 0x21 + idx, v + 1)
+            gap("0x43A409 五維成長後重算")
+            if (mem.u8(0x501A74L) == 0) break
         }
     }
 
@@ -738,13 +743,13 @@ class Fight(private val bf: BattleField) {
     private fun strategyValue(s: Int, id: Int): Int = if (s == 0 || s != id) 0 else mem.u8(0x4A7510L + 16L * s + 0x0F)
 
     /** 0x43F6DB：HP = min(值, 上限)。 */
-    private fun setHp(u: Long, v: Long) {
+    internal fun setHp(u: Long, v: Long) {
         val max = Equipment.maxHp(mem, mem.u32(u).toInt())
         mem.setU32(u + 0x10, if (v > max) max else v)
     }
 
     /** 0x43F715：MP = min(值, 上限)（dword 寫入）。 */
-    private fun setMp(u: Long, v: Long) {
+    internal fun setMp(u: Long, v: Long) {
         val max = Equipment.maxMp(mem, mem.u32(u).toInt())
         mem.setU32(u + 0x14, if (v > max) max else v)
     }
@@ -808,7 +813,7 @@ class Fight(private val bf: BattleField) {
     }
 
     /** 0x4240D6(mask)：健康狀態 OR 上 mask 選到的組（表 0x4240CE）。 */
-    private fun setHealthBits(u: Long, mask: Int) {
+    internal fun setHealthBits(u: Long, mask: Int) {
         var m = mask
         var dl = 0
         for (k in 0 until 4) {
@@ -974,7 +979,7 @@ class Fight(private val bf: BattleField) {
     /**
      * 0x4088CD(武將, 經驗, 1)：等級 < 100 時：經驗每滿 100 升一級（0x408D52）並扣 100；等級 ≥ 100 → +0x2D = 0xFF，否則 = 剩下的經驗。
      */
-    private fun addExp(cp: Long, exp0: Long) {
+    internal fun addExp(cp: Long, exp0: Long) {
         if (mem.u8(cp + 0x2C) >= 0x64) return
         var exp = exp0
         while (exp >= 0x64) {
@@ -1046,7 +1051,7 @@ class Fight(private val bf: BattleField) {
      * 0x4082DD(武將, 欄, 經驗)：欄 0（武器）、1（防具）有裝備時：經驗 = +0x30 + 量；每滿 (寶物 ? 200 : 100) 升一級（最多 9／5），
      * 寫回等級與經驗（滿級 0xFF）。升級時的畫面 0x4083F9 不做。
      */
-    private fun weaponExpAdd(cp: Long, slot: Int, add: Long) {
+    internal fun weaponExpAdd(cp: Long, slot: Int, add: Long) {
         if (slot > 1) return
         val id = mem.u8(cp + 0x2E + 3 * slot)
         if (id == 0xFF) return

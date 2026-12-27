@@ -166,7 +166,7 @@ class Strategies(private val bf: BattleField) {
         val a = Units.unit(caster)
         val ac = charPtr(a)
         val computer = mem.u8(a + 0x0E) != 7
-        if (ignoreTerrain(a, s)) return true
+        if (ignoresTerrain(a, s)) return true
         val t = Units.unit(target)
         val tc = charPtr(t)
         val k = kind(s)
@@ -196,7 +196,7 @@ class Strategies(private val bf: BattleField) {
     }
 
     /** 0x41D90E(策略)：種類 > 0x18 → 成立；4–0x18 → 不成立；0–3：[0x505FDC] ≠ 0 或特效 (0x2B, 0x38)。 */
-    private fun ignoreTerrain(a: Long, s: Int): Boolean {
+    fun ignoresTerrain(a: Long, s: Int): Boolean {
         val k = kind(s)
         return when {
             k > 0x18 -> true

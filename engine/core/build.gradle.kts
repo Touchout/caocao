@@ -29,5 +29,6 @@ tasks.test {
     // 換別的 AI 比對資料：-PaiVectors=<檔案>
     project.findProperty("aiVectors")?.let { systemProperty("ccz.aiVectors", it) }
     project.findProperty("attackVectors")?.let { systemProperty("ccz.attackVectors", it) }
+    project.findProperty("strategyVectors")?.let { systemProperty("ccz.strategyVectors", it) }
     testLogging { events("passed", "failed", "skipped"); showStandardStreams = true }
 }

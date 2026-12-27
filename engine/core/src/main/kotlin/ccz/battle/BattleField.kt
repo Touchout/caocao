@@ -39,6 +39,7 @@ class BattleField(
     fun gapNote(s: String) = gap(s)
     /** 物理攻擊的執行（0x43AAF7、0x4064F1）。 */
     val fight by lazy { Fight(this) }
+    val cast by lazy { Cast(this) }
     /** 策略的判定、傷害、命中。 */
     val strategies by lazy { Strategies(this) }
     /** 電腦方的行動評估（0x43A55E…）。 */

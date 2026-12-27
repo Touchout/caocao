@@ -83,7 +83,7 @@ class Cast(private val bf: BattleField) {
                 0x0A -> { mem.setU8(C + 0x400, 0x4B); heal(false) }
                 0x0B -> { mem.setU8(C + 0x400, 0x4C); heal(false) }
                 0x0F -> { mem.setU8(C + 0x400, 0x5A); heal(true) }
-                0x1A -> { mem.setU8(C + 0x400, 0x40); gap("0x4244E5 亂數多段策略") }
+                0x1A -> { mem.setU8(C + 0x400, 0x40); multi(if (kind(s) == 0x19) 5 else 0) }
                 else -> gap("0x425627 策略類別 0x%X".format(cls))
             }
         }
@@ -332,6 +332,61 @@ class Cast(private val bf: BattleField) {
             if (((v + cur) and M) > max) v = (max - cur) and M
         }
         return v
+    }
+
+    /**
+     * 0x4244E5(n)：多段。選目標（模式 2）；+0x0D = 施放者、+0x554 = 0；射程內的目標（0x436511(施放者位置, +0x4FB, 0, 0)）
+     * 沒有 → 結束。n = 0：清單過濾（0x444064）、選定的目標換到第 1 個，段數 = 策略 +0x0D，每段打清單第 1 個；
+     * n ≠ 0：轉向（0x4218A9），段數 = n，每段亂數挑。挑到的已倒下 → 從清單拿掉（最後一個補位），清單空了就停；
+     * 否則傷害 0x43C01D、效果碼（有傷害 0x40）、0x44DE9E(0)、0x4251BD 套用。
+     */
+    private fun multi(n: Int) {
+        val t0 = pickTarget()
+        if (t0 == 0xFF) return
+        val s = strategy()
+        val cu = casterUnit()
+        mem.setU8(C + 0x0D, casterSlot())
+        mem.setU32(C + 0x554, 0)
+        val pos = mem.u8(cu + 6) or (mem.u8(cu + 7) shl 8)
+        if (bf.range.collect(cu, pos, mem.u8(C + 0x4FB).toLong(), 0, 0) == 0xFF) return
+        var count = bf.range.lastCount
+        val list = IntArray(0xD0) { 0xFF }
+        for (k in 0..count) list[k] = mem.u8(AttackRange.LIST + k)
+        if (n == 0) {
+            val kept = list.take(count).filter { strategies.ignoresTerrain(cu, s) || terrainOk(s, it) }
+            for (k in 0 until count) list[k] = if (k < kept.size) kept[k] else 0xFF
+            count = kept.size
+        } else faceCaster()
+        val hits: Int
+        if (n == 0) {
+            var k = 0
+            while (list[k] != 0xFF) {
+                if (list[k] == t0) { list[k] = list[0]; list[0] = t0; break }
+                k++
+            }
+            hits = mem.u8(record(s) + 0x0D)
+        } else hits = n
+        var done = 0
+        while (done < hits) {
+            val idx = if (n != 0) bf.rng.below(count) else 0
+            val t = list[idx]
+            mem.setU8(C + 0x0D, t)
+            mem.setU8(C + 0x0C, t)
+            val tu = unit(t)
+            if (mem.u32(tu + 0x10) == 0L) {
+                count = (count - 1) and 0xff
+                list[idx] = list[count]
+                list[count] = 0xFF
+                if (count == 0) return
+                continue
+            }
+            done++
+            val d = strategies.damage(cu, tu, s, 0)
+            mem.setU32(C + 0x108, d)
+            mem.setU8(C + 0x401, if (d != 0L) 0x40 else 0)
+            exp(0)
+            apply()
+        }
     }
 
     /** 0x424374：對自己 → +0x0C = +0x0D = 施放者；有效（0x42044D）→ 效果碼、套用、0x416F0F（經驗、武器經驗、+0x550）。 */

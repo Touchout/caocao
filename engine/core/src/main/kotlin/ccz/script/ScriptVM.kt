@@ -91,7 +91,18 @@ class ScriptVM(private val data: ByteArray, val mem: EngineMemory, private val h
     private class Frame(val start: Int, val end: Int) {
         var cond = true
         var lastSub = true
+        /** 這一層區塊執行過 0x0D 结束Scene／0x11 剧本跳转（原版 0x4105FF 的區域變數，區塊結尾才處理）。 */
+        var endScene = false
+        var jumped = false
     }
+
+    /** 目前的 scene（原版 VM+4）：區塊結尾的規則（0x410738）會讓它 +1。 */
+    var scene = 0
+        private set
+
+    /** 劇本跑完了（原版 0x4180C1 回傳 4）：宿主要把關卡計數 +1、載入下一個劇本。 */
+    var scriptEnded = false
+        private set
 
     private val frames = ArrayDeque<Frame>()
     private val pending = ArrayDeque<ScriptEvent>()
@@ -131,10 +142,10 @@ class ScriptVM(private val data: ByteArray, val mem: EngineMemory, private val h
     val sceneCount: Int get() = Eex.sceneOffsets(data).size
 
     /** 依序執行 scene 的所有 section。 */
-    fun start(scene: Int) = begin(sections(scene))
+    fun start(scene: Int) { this.scene = scene; begin(sections(scene)) }
 
     /** 只執行 scene 裡的某一個 section（戰場事件用）。 */
-    fun startSection(scene: Int, section: Int) = begin(listOf(sections(scene)[section]))
+    fun startSection(scene: Int, section: Int) { this.scene = scene; begin(listOf(sections(scene)[section])) }
 
     /** 劇本執行完了（或還沒開始），可以檢查戰場事件。 */
     val idle: Boolean get() = finished && pending.isEmpty()
@@ -169,6 +180,7 @@ class ScriptVM(private val data: ByteArray, val mem: EngineMemory, private val h
 
     /** 從 [selectEvent] 選到的 section 的 opcode 0 開始執行它的本體（條件已經檢查過）。 */
     fun startEvent(scene: Int, event: Pair<Int, Int>) {
+        this.scene = scene
         val s = sections(scene)[event.first]
         sectionsLeft.clear()
         pending.clear()
@@ -211,8 +223,7 @@ class ScriptVM(private val data: ByteArray, val mem: EngineMemory, private val h
                 continue
             }
             if (pc >= top.end) {
-                frames.removeLast()
-                if (frames.isEmpty() && !nextSection()) return null
+                if (!endBlock()) return null
                 continue
             }
             val op = u16(pc)
@@ -220,8 +231,7 @@ class ScriptVM(private val data: ByteArray, val mem: EngineMemory, private val h
                 0 -> {
                     if (pc + 2 >= top.end) {
                         pc += 2
-                        frames.removeLast()
-                        if (frames.isEmpty() && !nextSection()) return null
+                        if (!endBlock()) return null
                         continue
                     }
                     val len = u16(pc + 2)
@@ -279,13 +289,50 @@ class ScriptVM(private val data: ByteArray, val mem: EngineMemory, private val h
                     pc = after
                     when (op) {
                         0x0C -> { frames.clear(); if (!nextSection()) return null }
-                        0x0D -> { finished = true; return null }
+                        // 同一區塊剩下的指令照跑，區塊結尾才進下一個 scene
+                        0x0D -> traced(ins, false) { frames.last().endScene = true; true }
                         0x76 -> traced(ins, false) { jump(after, ins.params[0].value); true }
                         else -> traced(ins, false) { exec(ins); true }
                     }
                 }
             }
         }
+    }
+
+    /**
+     * 目前的區塊跑完（原版 0x4105FF 讀到 opcode 0 → 0x410738）。原版第 0 層 = section 本體（frames 第 2 個；第 1 個是
+     * section 本身，沒有對應）。這層有 0x0D，或第 0 層而且 scene 只有 1 個 section → 進下一個 scene；否則這層有 0x11 → 劇本跑完
+     * （不論第幾層，外層剩下的不執行）。回傳 false = 停止執行。
+     */
+    private fun endBlock(): Boolean {
+        val top = frames.removeLast()
+        val level = frames.size - 1
+        if (level >= 0) {
+            val count = sectionCount(scene)
+            if (top.endScene || (level == 0 && count == 1)) {
+                scene++
+                if (scene >= sceneCount) scriptEnded = true
+                return stop()
+            }
+            if (top.jumped) { scriptEnded = true; return stop() }
+        }
+        return frames.isNotEmpty() || nextSection()
+    }
+
+    private fun stop(): Boolean {
+        frames.clear()
+        sectionsLeft.clear()
+        finished = true
+        return false
+    }
+
+    private fun sectionCount(scene: Int) = u16(Eex.sceneOffsets(data)[scene])
+
+    /** 0x11 剧本跳转（0x418AB1）：關卡計數 = v + 200 × 整數變數 4051，變數 4051 歸 0。劇本跑完時還會再 +1。 */
+    private fun jumpScript(v: Int) {
+        mem.setU16(STAGE, (mem.intVar(4051) * 200 + v) and 0xffff)
+        mem.setIntVar(4051, 0)
+        frames.lastOrNull()?.jumped = true
     }
 
     /** 執行一條指令並回報軌跡。block 回傳 null 表示要先問玩家，這時不回報。 */
@@ -322,6 +369,8 @@ class ScriptVM(private val data: ByteArray, val mem: EngineMemory, private val h
             }
             0x79 -> VarOps.compare(mem, p[0].value, p[1].value.toLong() and MASK, p[2].value, p[3].value, p[4].value.toLong() and MASK)
             0x13 -> selection == p[0].value
+            // 0x07 出战测试（0x40B900）：[0x4AE4C0] ≠ 0（玩家按了出陣）時清掉、成立
+            0x07 -> (mem.u32(SORTIE_PRESSED) != 0L).also { if (it) mem.setU32(SORTIE_PRESSED, 0) }
             0x04 -> answer?.let { answer = null; it != 0 }
             0x37 -> moneyTest(p[0].value and 0xffff, p[1].value.toLong() and MASK, p[2].value and 0xffff)
             else -> host.test(ins, this)
@@ -335,7 +384,7 @@ class ScriptVM(private val data: ByteArray, val mem: EngineMemory, private val h
     private fun moneyTest(kind: Int, v: Long, cmp: Int): Boolean? {
         val x = when (kind) {
             0 -> mem.u32(0x4B077CL)
-            1 -> minOf(mem.u16(0x4B0776L) / 2, 0x7F).toLong()
+            1 -> minOf(mem.u16(STAGE) / 2, 0x7F).toLong()
             2 -> mem.u8(0x4B0782L).toLong()
             else -> { gaps.merge("0x37 項目 $kind（未初始化）", 1, Int::plus); return null }
         }
@@ -380,6 +429,7 @@ class ScriptVM(private val data: ByteArray, val mem: EngineMemory, private val h
         val p = ins.params
         when (ins.op) {
             0x02 -> {}
+            0x11 -> jumpScript(p[0].value)
             0x0A -> {
                 for (i in 0 until 256) mem.setFlag(i, false)
                 for (i in 0 until 320) mem.setU32(EngineMemory.LOCAL_DWORDS + 4L * i, 0)
@@ -439,6 +489,11 @@ class ScriptVM(private val data: ByteArray, val mem: EngineMemory, private val h
 
     companion object {
         private const val MASK = 0xFFFFFFFFL
+
+        /** 關卡計數 word：偶 2n → R_n、奇 2n+1 → S_n（0x417EEA）。 */
+        const val STAGE = 0x4B0776L
+        /** 出陣按鈕按過了（0x4197E4 設 1，0x07 讀）。 */
+        const val SORTIE_PRESSED = 0x4AE4C0L
 
         /** 回傳布林的條件指令（社群編輯器命名為「…测试」以及 case）。 */
         private val TESTS = setOf(

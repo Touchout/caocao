@@ -101,11 +101,18 @@ class Original(EexEmu):
         self.mu.hook_add(UC_HOOK_CODE, self._on_display, begin=DISPLAY, end=DISPLAY)
         self.mu.hook_add(UC_HOOK_CODE, self._on_battle_talk, begin=BATTLE_TALK, end=BATTLE_TALK)
         self._stub(MESSAGE, 0, lambda a: {"display": self.cstr(a[1]), "kind": a[0]})
-        self._stub(CHOICE_MENU, 3, lambda a: {"choice": a[1]})  # 一律選第一個（引擎軌跡也答 1）
+        # 選擇框依 answers（從 0 起）回答，用完一律選第一個（引擎軌跡也答 1）；chosen 記下答過的（從 1 起）
+        self.answers, self.chosen = [], []
+        self._stub(CHOICE_MENU, 3, lambda a: {"choice": a[1], "options": self.cstr(a[0], 200)}, ret=self._choose)
         self._stub(VICTORY, 1, lambda a: {"display": self.cstr(a[0]), "victory": True})
         self._stub(BATTLE_LOOP, 1, lambda a: {"battle_start": True})
         self.sortie = [0]
         self.mu.hook_add(UC_HOOK_CODE, self._on_sortie, begin=SORTIE_MENU, end=SORTIE_MENU)
+
+    def _choose(self):
+        a = self.answers.pop(0) if self.answers else 0
+        self.chosen.append(a + 1)
+        return a
 
     def init_game_data(self, data_e5_path):
         """照原版開新遊戲時的方式載入 Data.e5：陣列放在 HEAP，攔截讀檔函式直接給資料，再執行原版的載入函式。"""
@@ -253,7 +260,7 @@ class Original(EexEmu):
             ev = record(words[1:])
             if ev is not None:
                 self.events.append(ev)
-            mu.reg_write(UC_X86_REG_EAX, ret)
+            mu.reg_write(UC_X86_REG_EAX, ret() if callable(ret) else ret)
             mu.reg_write(UC_X86_REG_ESP, esp + 4 + 4 * pops)
             mu.reg_write(UC_X86_REG_EIP, words[0])
         self.mu.hook_add(UC_HOOK_CODE, hook, begin=addr, end=addr)

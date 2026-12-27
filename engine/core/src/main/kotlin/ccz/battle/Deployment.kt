@@ -79,6 +79,13 @@ object Deployment {
     fun forceSortie(mem: EngineMemory, ins: Instr, sortie: List<Int>) {
         val forced = ins.params.filter { it.type == 0x38 }.map { it.value }
         val excluded = ins.params.filter { it.type == 0x39 }.map { it.value }
+        appendLists(mem, forced, excluded)
+        mem.setU8(SORTIE_MAX, 1)
+        sortieScreen(mem, sortie)
+    }
+
+    /** 0x415C0D：5 個強制、5 個排除的武將接到兩個 20 格的環形名單後面。 */
+    fun appendLists(mem: EngineMemory, forced: List<Int>, excluded: List<Int>) {
         fun append(list: Long, pos: Long, values: List<Int>) {
             val start = mem.u32(pos).toInt()
             values.forEachIndexed { i, v -> mem.setU16(list + 2L * (start + i), v.toLong() and 0xffff) }
@@ -87,27 +94,26 @@ object Deployment {
         }
         append(FORCED, FORCED_POS, forced)
         append(EXCLUDED, EXCLUDED_POS, excluded)
-        mem.setU8(SORTIE_MAX, 1)
-        sortieScreen(mem, sortie)
     }
 
     /**
      * 出陣（0x418597，參數 0）：排除名單 20 格都有值時先放曹操（0 號）；強制名單裡已經是我軍的依序放入。
      * 上限 = max(上限, 人數 + 1)；剛好等於時不開畫面，否則開選擇畫面（玩家輸入 [sortie]）。結果寫進出戰名單。
      */
-    fun sortieScreen(mem: EngineMemory, sortie: List<Int>) {
+    fun sortieScreen(mem: EngineMemory, sortie: List<Int>, button: Boolean = false) {
         val list = ArrayList<Int>()
         if ((0 until 20).takeWhile { mem.u16(EXCLUDED + 2L * it) != 0 }.size == 20) list += 0
         for (i in 0 until 20) {
             val c = mem.u16(FORCED + 2L * i)
             if (c != 0 && c != 0xFFFF && inArmy(mem, c)) list += c
         }
-        val want = list.size + 1
+        // 參數 1（營帳的出陣按鈕）時不多留一個空位
+        val want = if (button) list.size else list.size + 1
         if (mem.u8(SORTIE_MAX) < want) mem.setU8(SORTIE_MAX, want and 0xff)
         val chosen = if (mem.u8(SORTIE_MAX) == want) list else sortie
         chosen.forEachIndexed { i, c -> mem.setU16(ROSTER + 2L * i, c.toLong()) }
         mem.setU16(ROSTER + 2L * chosen.size, 0xFFFF)
-        if (mem.u32(EXCLUDED_POS) == 0L) resetSortieLists(mem)
+        if (!button && mem.u32(EXCLUDED_POS) == 0L) resetSortieLists(mem)
     }
 
     /** 0x4B 我军出场设定（0x415E33）：(格, x, y, 方向, 隱藏)。 */

@@ -5,6 +5,7 @@ import ccz.data.ClassTables
 import ccz.data.Equipment
 import ccz.data.GameData
 import ccz.data.HexzMap
+import ccz.data.Join
 import ccz.data.NewGame
 import ccz.data.Stats
 import ccz.io.GameFiles
@@ -85,8 +86,13 @@ class BattleSession(
      * scene 1 是戰場事件；開戰處理（scene 0）還沒跑完時不檢查。
      */
     fun checkEvents() {
-        if (vm.sceneCount > 1) eventChecks = vm.sections(1).size
+        val s = eventScene
+        if (s < vm.sceneCount && !vm.scriptEnded) eventChecks = vm.sections(s).size
     }
+
+    /** 戰場事件所在的 scene（原版 VM+4：scene 0 跑完是 1）。 */
+    private val eventScene get() = maxOf(vm.scene, 1)
+    private var checking = -1
 
     /** 回合流程（[startTurns] 之後才有）。 */
     var flow: TurnFlow? = null
@@ -122,11 +128,15 @@ class BattleSession(
         while (true) {
             val e = vm.next()
             if (e != null) return e
+            // 事件執行 0x0D 進了下一個 scene（戰後劇情）：這次檢查到此為止（原版 0x44C601 在 VM+8 歸 0 後停）
+            if (checking >= 0 && vm.idle && (vm.scene != checking || vm.scriptEnded)) { eventChecks = 0; checking = -1 }
             if (!setupDone || eventChecks <= 0 || !vm.idle) return null
             eventChecks--
-            val sel = vm.selectEvent(1)
+            val s = eventScene
+            val sel = vm.selectEvent(s)
             if (sel == null) { eventChecks = 0; return null }
-            vm.startEvent(1, sel)
+            vm.startEvent(s, sel)
+            checking = s
         }
     }
 
@@ -153,8 +163,12 @@ class BattleSession(
         val p = ins.params
         val f = field
         when (ins.op) {
-            // 背景显示：模式 3 = 戰場，0x15 = 地圖編號 + 變數4051 × 100
-            0x27 -> if (ins.param(0x2D)?.value == 3 && battle == null) {
+            // 背景显示：模式 3 = 戰場，0x15 = 地圖編號 + 變數4051 × 100；其他模式只記下遊戲狀態（戰後劇情回到城內）
+            0x6F -> Join.discard(mem, p[0].value and 0xffff) { vm.gaps.merge(it, 1, Int::plus) }
+            0x3B -> if (mem.u8(Effects.GAME_MODE) == 3) vm.gaps.merge("0x3B 戰場上加入（0x45B771）", 1, Int::plus)
+                else Join.join(mem, rawCharacters, p[0].value, p[1].value, p[2].value) { vm.gaps.merge(it, 1, Int::plus) }
+            0x27 -> if (ins.param(0x2D)?.value != 3 && battle != null) mem.setU8(Effects.GAME_MODE, ins.param(0x2D)!!.value)
+                else if (ins.param(0x2D)?.value == 3 && battle == null) {
                 // 0xFFFF 時原版用 99 號（0x413DA8）
                 val raw = ins.param(0x15)!!.value.let { if (it == 0xFFFF) 99 else it }
                 val id = (raw + mem.intVar(4051) * 100).toInt() and 0xffff

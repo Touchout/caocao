@@ -35,3 +35,11 @@ tasks.register<JavaExec>("trace") {
     jvmArgs("-Dfile.encoding=UTF-8", "-Dsun.jnu.encoding=UTF-8")
     environment("LC_ALL", "C.UTF-8")
 }
+
+// 全部城內劇本的指令支援情況
+tasks.register<JavaExec>("storyScan") {
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("ccz.desktop.StoryScanKt")
+    jvmArgs("-Dfile.encoding=UTF-8", "-Dsun.jnu.encoding=UTF-8")
+    environment("LC_ALL", "C.UTF-8")
+}

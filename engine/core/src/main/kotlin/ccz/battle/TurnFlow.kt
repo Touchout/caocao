@@ -93,16 +93,23 @@ class TurnFlow(private val bf: BattleField, private val gap: (String) -> Unit) {
                         val u = Units.unit(slot)
                         if (mem.u8(u + 0x0C) != 2 || mem.u8(u + 0x0B) != p || mem.u8(u + 0x0E) == 7) continue
                         if (mem.u8(u + 0x0D) and 4 != 0 || mem.u8(u + 0x0D) and 2 != 0) continue
+                        var combat: ScriptEvent.Combat? = null
                         if (mem.u8(0x4B4230L) and 4 == 0) {
                             bf.setCurrent(slot)
                             val fx = mem.u8(u + 6)
                             val fy = mem.u8(u + 7)
-                            bf.ai.act(u)
+                            val before = bf.snapshot()
+                            val action = bf.ai.act(u)
                             mem.setU16(0x500E9AL, 0)
                             if (fx != mem.u8(u + 6) || fy != mem.u8(u + 7))
                                 yield(Step.Show(ScriptEvent.Moved(mem.u16(u), fx, fy, mem.u8(u + 6), mem.u8(u + 7), bf.ai.walked.toList())))
+                            combat = if (action == null || action.target == 0xFF) null else bf.combatResult(u, action.strategy, before, emptyList())
                             if (mem.u8(u + 0x0D) and 2 != 0) gap("0x45B609 行動後的記錄")
                         }
+                        val gone = bf.removeDefeated()                                         // 0x42BC14 → 0x40502B
+                        if (combat != null) yield(Step.Show(combat.copy(hits = combat.hits.map { h ->
+                            h.copy(defeated = gone.any { mem.u32(Units.unit(it)) == h.character.toLong() })
+                        })))
                         gap("0x42BC14 行動後的狀態處理")
                         if (mem.u8(u + 0x24) and 0x80 != 0) {                                  // 0x41B508 再行動
                             mem.setU8(u + 0x24, mem.u8(u + 0x24) and 0x7F)

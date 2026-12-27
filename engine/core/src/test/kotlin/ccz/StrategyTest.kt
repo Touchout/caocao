@@ -68,7 +68,9 @@ class StrategyTest {
                 val where = "S_%03d 組 $g 格 $a 策略 %02x → ${x.getInt("target")}".format(stage, sid)
                 val before = HashMap(s.vm.gaps)
                 total++
+                ccz.battle.Rng.trace = System.getProperty("ccz.only") == "$stage:$g"
                 bf.cast.cast(Units.unit(a), sid)
+                ccz.battle.Rng.trace = false
                 val newGaps = s.vm.gaps.filter { (k2, v) -> v > (before[k2] ?: 0) }.keys
                 newGaps.forEach { gaps.merge(it, 1, Int::plus) }
                 val af = x.getJSONObject("after")

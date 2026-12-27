@@ -34,12 +34,40 @@ class Cast(private val bf: BattleField) {
     private fun damage(i: Int) = mem.u32(C + 0x108 + 4L * i)
     private fun signed(v: Long) = v.toInt().toLong()
 
+    /** 玩家操作時畫面選的目標（代替原版的選目標畫面 0x45533D）；-1 = 沒有。 */
+    private var chosen = -1
+
     /** 0x41C0E8(策略)（施放單位 [u]）：0x425627(策略, 格, 0xFF) 成立 → +0x0D 設 bit 2（0x442718(6)：已行動）。 */
-    fun cast(u: Long, s: Int): Boolean {
-        val ok = execute(s, mem.u8(u + 4), 0xFF)
+    fun cast(u: Long, s: Int, target: Int = -1): Boolean {
+        chosen = target
+        val ok = try { execute(s, mem.u8(u + 4), 0xFF) } finally { chosen = -1 }
         if (ok) mem.setU8(u + 0x0D, (mem.u8(u + 0x0D) and 6.inv()) or 6)
         return ok
     }
+
+    /**
+     * 玩家選策略目標用：射程（0x401DFF）裡、對象符合而且有效（0x4390EF）的單位。對象 0 = 不同方、1 = 同方（含自己）、
+     * 2 = 自己。原版是選目標畫面 0x45533D，這裡只決定能點哪些格。
+     */
+    fun targets(u: Long, s: Int): List<Int> {
+        val slot = mem.u8(u + 4)
+        if (side(s) == 2) return if (strategies.valid(slot, slot, s)) listOf(slot) else emptyList()
+        val flags = if (side(s) == 1) 1 else 0
+        val pos = mem.u8(u + 6) or (mem.u8(u + 7) shl 8)
+        if (bf.range.collect(u, pos, strategies.rangeOf(u, s), flags, 0) == 0xFF) return emptyList()
+        val out = ArrayList<Int>()
+        var p = AttackRange.LIST
+        while (mem.u8(p) != 0xFF) { val t = mem.u8(p); if (strategies.valid(slot, t, s)) out += t; p++ }
+        return out
+    }
+
+    /** 玩家的策略選單（0x4664DF）：會的策略（0x465AC1 模式 2，MP 夠的）。 */
+    fun menu(u: Long): List<Int> {
+        val ok = strategies.available(u, 2, 0)
+        return (0 until 0x90).filter { ok[it] }
+    }
+
+    fun name(s: Int): String = ccz.io.GameFiles.cString(mem.bytes(record(s), 11), 0, 11)
 
     /**
      * 0x425627(策略, 施放者, 目標)：初始化（0x4251E1）；不能施放（0x46FCF8）→ 0。+0x554 = 表 0x4D19F0 在 0x64–0xFE；
@@ -127,8 +155,10 @@ class Cast(private val bf: BattleField) {
         var t = mem.u8(C + 2)
         if (t == 0xFF) {
             val cu = casterUnit()
-            if (mem.u8(cu + 0x0E) == 7 || mem.u8(0x4B4230L) and 4 != 0) { gap("0x45533D 我方選目標"); return 0xFF }
-            t = mem.u8(0x4B2C28L)
+            t = if (mem.u8(cu + 0x0E) == 7 || mem.u8(0x4B4230L) and 4 != 0) {
+                if (chosen < 0) { gap("0x45533D 我方選目標"); return 0xFF }
+                chosen
+            } else mem.u8(0x4B2C28L)
         }
         if (t == 0xFF) return 0xFF
         mem.setU8(C + 0x0C, t)
@@ -227,7 +257,8 @@ class Cast(private val bf: BattleField) {
     }
 
     /**
-     * 0x423594(擲命中)：每個目標：擲命中時 0x43B4B6 → 效果碼（[0x505FDC] ≠ 0 時 0），施放者陣營分類 1 才把命中傳給傷害；
+     * 0x423594(擲命中)：每個目標：擲命中時 0x43B4B6 → 效果碼（[0x505FDC] ≠ 0 時 0），施放者陣營分類 1 才把命中結果
+     * （0 或偶數）傳給傷害；
      * 傷害 0x43C01D 記在 +0x108；不擲時效果碼 = 有傷害 ? +0x400 : 0。0x44DE9E 經驗。回傳傷害合計。
      */
     private fun perTarget(rollHit: Int): Long {
@@ -242,7 +273,8 @@ class Cast(private val bf: BattleField) {
             if (rollHit != 0) {
                 val h = strategies.hit(casterUnit(), tu, s)
                 mem.setU8(C + 0x401 + i, if (h && mem.u8(0x505FDCL) == 0) mem.u8(C + 0x400) else 0)
-                flag = if (effects.sideCategory(casterUnit()) == 1 && h) 1 else 0
+                // 0x43B4B6 最後 shl eax,1：回傳 0 或偶數，不會是 1，所以傷害照常擲浮動、爆擊（不是估算）
+                flag = if (effects.sideCategory(casterUnit()) == 1 && h) 2 else 0
             }
             val d = strategies.damage(casterUnit(), tu, s, flag)
             sum = (sum + d) and M

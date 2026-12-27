@@ -753,12 +753,15 @@ class Ai(private val bf: BattleField) {
 
     // ---- 執行器 ----
 
+    /** false 時 act 只決定攻擊與策略、不執行（AiTest 跟原版比對時，原版那邊把 0x43AAF7／0x41C0E8 換成記錄）。 */
+    var execute = true
+
     /** 一次行動的結果：攻擊（策略 0xFF = 物理）的目標，沒有攻擊時 target = 0xFF。 */
     data class Action(val strategy: Int, val target: Int, val steps: Int)
 
     /**
      * 0x43AD3B：電腦方單位的一次行動（行動方式 +0x0E：0／4 往目標、1 主動、2 堅守、3 被動）。決定位置與目標、走過去；
-     * 攻擊與策略的執行（0x43AAF7、0x41C0E8、0x467C9E）還沒移植，只回傳要做什麼。細節見 docs/battle.md「AI 執行器」。
+     * 攻擊（0x43AAF7 → Fight）與策略（0x41C0E8 → Cast）照原版執行；特殊攻擊 0x467C9E 還沒移植。細節見 docs/battle.md「AI 執行器」。
      */
     fun act(u: Long): Action? {
         val slot = slotOf(u)
@@ -829,9 +832,9 @@ class Ai(private val bf: BattleField) {
         if (f and 2 == 0 && f and 0x80 == 0 && mem.u8(u + 0x0E) != 4 && !special(u)) {
             val st = mem.u8(BEST_STRATEGY)
             action = Action(st, mem.u8(BEST_TARGET), steps)
-            if (st == 0xFF) bf.gapNote("0x43AAF7 AI 物理攻擊")
+            if (st == 0xFF) { if (execute) bf.fight.attack(u) }                      // 0x43AAF7
             else {
-                bf.gapNote("0x41C0E8 AI 策略")
+                if (execute) bf.cast.cast(u, st)                                     // 0x41C0E8
                 mem.setU8(0x501BF9L, 2)
                 if (st == 0x39) mem.setU32(0x4B420CL, 1)
             }

@@ -11,6 +11,7 @@ class Rng(private val mem: EngineMemory) {
     fun next(): Int {
         val s = (mem.u32(SEED) * 0x41C64E6DL + 0x3039L) and 0xFFFFFFFFL
         mem.setU32(SEED, s)
+        if (trace) println("亂數 " + Throwable().stackTrace.drop(1).take(8).joinToString(" ← ") { "${it.methodName}:${it.lineNumber}" })
         return ((s and 0x7FFF0000L) ushr 16).toInt()
     }
 
@@ -33,6 +34,8 @@ class Rng(private val mem: EngineMemory) {
     }
 
     companion object {
+        /** 除錯：印出每次取亂數的呼叫者（比對測試用 -Pccz.only=關:組 開啟）。 */
+        @JvmStatic var trace = false
         const val SEED = 0x48ECD4L
         const val SEQUENCE = 0x508998L
     }

@@ -80,6 +80,38 @@ class Fight(private val bf: BattleField) {
     }
 
     /**
+     * 0x43DADA → 0x43DB23(單位, …, 目標, 1)：玩家操作的攻擊（目標由畫面選，原版 0x45533D）。轉向目標、0x410F1C 決定先後、
+     * 0x4064F1；0x42C144（追擊 0x4363F1，沒有追擊而且目標倒下 → 0x4212F1 擊倒後再攻擊，還沒移植）；0x4223A9 援護；
+     * +0x0D 設 bit 1、2（0x442718(6)）。
+     */
+    fun playerAttack(u: Long, t: Int) {
+        val a = mem.u8(u + 4)
+        val tu = unit(t)
+        face(a, t)
+        val first = counterFirst(t, a)
+        if (first != 0xFF) {
+            if (first != 0) fight(t, a) else fight(a, t)
+        }
+        if (!chase(u, t) && mem.u32(tu + 0x10) == 0L) {
+            if (effects.value(u, 0x18, 0x36, 1, 1) != 0L) gap("0x4212F1 擊倒後再攻擊")
+        }
+        support(t, u, 0)
+        support(a, tu, 1)
+        mem.setU8(u + 0x0D, (mem.u8(u + 0x0D) and 6.inv()) or 6)
+    }
+
+    /** 玩家攻擊的候選目標：攻擊範圍（0x43F8C0）裡的敵人（0x436511 收集的清單）。 */
+    fun targets(u: Long): List<Int> {
+        if (!canUseWeapon(charPtr(u))) return emptyList()
+        val desc = bf.range.descriptor(u)
+        if (bf.range.collect(u, pos(u), desc, 0, 0) == 0xFF) return emptyList()
+        val out = ArrayList<Int>()
+        var p = AttackRange.LIST
+        while (mem.u8(p) != 0xFF) { out += mem.u8(p); p++ }
+        return out
+    }
+
+    /**
      * 0x407961(武器)：沒有 → 可以；道具種類（0x40B444）3 → 不行；2 → +0x17 = 0xFF、等於系別、或在表 0x44C341
      * （FF 值 系別… FF …）列出的系別 → 可以；其他看兵種資料（0x4A2A27 + 0x23 × 兵種）+9 + 道具 +0x11 ≠ 0。
      */

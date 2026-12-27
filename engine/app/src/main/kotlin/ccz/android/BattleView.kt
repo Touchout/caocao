@@ -155,6 +155,7 @@ class BattleView(
                 }
                 else advance()
             }
+            is ScriptEvent.Combat -> showCombat(e)
             is ScriptEvent.TurnStart -> {
                 scripting = true
                 event = ScriptEvent.Message("第 ${e.turn} 回合　" + (if (e.side == 0) "我軍" else "敵軍") + "階段", 0)
@@ -234,10 +235,15 @@ class BattleView(
             return
         }
         if (endTurnRect.contains(sx, sy)) {
-            if (!session.playerPhase || busy) return
+            if (!session.playerPhase || busy || menu != null || aiming != null) return
             select(null)
             session.endPlayerPhase()
             advance()
+            return
+        }
+        menu?.let { m ->
+            val i = optionRects.indexOfFirst { it.contains(sx, sy) }
+            if (i >= 0) m.items[i].second()
             return
         }
         camera.invert(inverse)
@@ -246,18 +252,24 @@ class BattleView(
         val x = Math.floorDiv(p[0].toInt(), TILE)
         val y = Math.floorDiv(p[1].toInt(), TILE)
         cursor = x to y
+        aiming?.let { a ->
+            val t = a.targets.firstOrNull { b.field.mem.u8(ccz.battle.Units.unit(it) + 6) == x && b.field.mem.u8(ccz.battle.Units.unit(it) + 7) == y }
+            if (t == null) { aiming = null; openMenu(a.unit); return }
+            aiming = null
+            val result = runCatching {
+                if (a.strategy == 0xFF) b.field.playerAttack(a.unit.slot, t) else b.field.playerCast(a.unit.slot, a.strategy, t)
+            }
+            result.onSuccess { showCombat(it) { finishAction(a.unit) } }
+                .onFailure { e -> info = listOf("執行錯誤：${e.message}"); finishAction(a.unit) }
+            return
+        }
 
         val sel = selected
         val r = range
         if (sel != null && r != null && sel.side == Side.PLAYER && !sel.moved && r.reachable(x, y) && b.unitAt(x, y).let { it == null || it === sel }) {
             val path = b.move(sel, x, y) ?: return
             range = null
-            animateWalk(sel, path) {
-                selected = null
-                info = UnitInfo.unit(data, b.tables, b.map, sel, null)
-                session.afterAction()    // 原版 0x4065D9：單位行動後檢查戰場事件
-                advance()
-            }
+            animateWalk(sel, path) { openMenu(sel) }
             return
         }
         select(b.unitAt(x, y))
@@ -270,6 +282,121 @@ class BattleView(
         selected = u
         range = u?.takeIf { !(it.side == Side.PLAYER && it.moved) }?.let { b.range(it) }
         if (u != null) info = UnitInfo.unit(data, b.tables, b.map, u, b.aiOf[u.character])
+    }
+
+    // ---------- 我軍行動選單 ----------
+
+    private class Menu(val title: String, val items: List<Pair<String, () -> Unit>>)
+    private class Aiming(val unit: BattleUnit, val strategy: Int, val targets: List<Int>)
+    private var menu: Menu? = null
+    private var aiming: Aiming? = null
+
+    /** 移動完（或原地）：攻擊／策略／待機。原版的指令選單 0x452DE9。 */
+    private fun openMenu(u: BattleUnit) {
+        val b = battle ?: return
+        val f = b.field
+        val slotU = ccz.battle.Units.unit(u.slot)
+        val items = ArrayList<Pair<String, () -> Unit>>()
+        val attack = f.fight.targets(slotU)
+        if (attack.isNotEmpty()) items += "攻擊" to { aim(u, 0xFF, attack) }
+        val castable = f.cast.menu(slotU).filter { f.cast.targets(slotU, it).isNotEmpty() }
+        if (castable.isNotEmpty()) items += "策略" to { strategyMenu(u, castable) }
+        items += "待機" to { finishAction(u) }
+        range = null
+        selected = u
+        menu = Menu(Game.tw(data.characters.getOrNull(u.character)?.name ?: ""), items)
+        invalidate()
+    }
+
+    private fun strategyMenu(u: BattleUnit, list: List<Int>) {
+        val f = battle?.field ?: return
+        val slotU = ccz.battle.Units.unit(u.slot)
+        val items = list.take(9).map { s ->
+            "${Game.tw(f.cast.name(s))}　MP ${f.strategies.cost(s)}" to { aim(u, s, f.cast.targets(slotU, s)) }
+        } + ("返回" to { openMenu(u) })
+        menu = Menu("策略", items)
+        invalidate()
+    }
+
+    private fun aim(u: BattleUnit, strategy: Int, targets: List<Int>) {
+        menu = null
+        aiming = Aiming(u, strategy, targets)
+        info = listOf(if (strategy == 0xFF) "選擇攻擊目標（點其他地方返回）" else "選擇「${Game.tw(battle!!.field.cast.name(strategy))}」的目標（點其他地方返回）")
+        invalidate()
+    }
+
+    private fun finishAction(u: BattleUnit) {
+        val b = battle ?: return
+        menu = null
+        aiming = null
+        selected = null
+        u.moved = true
+        info = if (u.present && !u.hidden) UnitInfo.unit(data, b.tables, b.map, u, null) else emptyList()
+        session.afterAction()    // 原版 0x4065D9：單位行動後檢查戰場事件
+        advance()
+    }
+
+    /** 攻擊／策略的結果：上方顯示「誰 用了什麼」，每個目標頭上飄傷害（紅）、回復（綠）、MP（藍）、撤退。 */
+    private fun showCombat(e: ScriptEvent.Combat, done: () -> Unit = { advance() }) {
+        val who = Game.tw(data.characters.getOrNull(e.attacker)?.name ?: "")
+        banner = if (e.strategy == 0xFF) "$who 攻擊" else "$who 使用「${Game.tw(e.strategyName)}」"
+        val list = ArrayList<Popup>()
+        for (h in e.hits) {
+            val lines = ArrayList<Pair<String, Int>>()
+            val dh = h.hpAfter - h.hpBefore
+            val dm = h.mpAfter - h.mpBefore
+            val self = h.character == e.attacker
+            if (dh < 0) lines += "-${-dh}" to Color.rgb(255, 80, 80)
+            if (dh > 0) lines += "+$dh" to Color.rgb(90, 230, 110)
+            if (dm != 0L && !(self && dm < 0 && dh == 0L)) lines += "MP ${if (dm > 0) "+" else ""}$dm" to Color.rgb(110, 170, 255)
+            if (h.defeated) lines += "撤退" to Color.rgb(255, 220, 120)
+            lines.forEachIndexed { i, (t, c) -> list += Popup(h.x, h.y, i, t, c) }
+        }
+        popups = list
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = COMBAT_MS
+            addUpdateListener { popupT = it.animatedValue as Float; invalidate() }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    popups = emptyList()
+                    banner = null
+                    done()
+                    invalidate()
+                }
+            })
+            start()
+        }
+    }
+
+    private data class Popup(val x: Int, val y: Int, val line: Int, val text: String, val color: Int)
+    private var popups: List<Popup> = emptyList()
+    private var popupT = 0f
+    private var banner: String? = null
+    private val popupText = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = TILE * 0.42f; isFakeBoldText = true; textAlign = Paint.Align.CENTER }
+
+    private fun drawPopups(canvas: Canvas) {
+        for (p in popups) {
+            val cx = (p.x + 0.5f) * TILE
+            val cy = p.y * TILE + TILE * 0.35f - popupT * TILE * 0.5f + p.line * popupText.textSize
+            popupText.style = Paint.Style.STROKE
+            popupText.strokeWidth = 5f
+            popupText.color = Color.BLACK
+            canvas.drawText(p.text, cx, cy, popupText)
+            popupText.style = Paint.Style.FILL
+            popupText.color = p.color
+            canvas.drawText(p.text, cx, cy, popupText)
+        }
+    }
+
+    private fun drawBanner(canvas: Canvas) {
+        val t = banner ?: return
+        val lineH = text.textSize * 1.3f
+        val top = topInset() + 12f
+        paint.style = Paint.Style.FILL
+        paint.color = Color.argb(200, 0, 0, 0)
+        val w = text.measureText(t) + 48f
+        canvas.drawRect((width - w) / 2, top, (width + w) / 2, top + lineH + 16f, paint)
+        canvas.drawText(t, (width - w) / 2 + 24f, top + lineH, text)
     }
 
     private fun animateWalk(unit: BattleUnit, path: List<Pair<Int, Int>>, done: () -> Unit) {
@@ -325,7 +452,8 @@ class BattleView(
         val b = battle
         val img = mapImage
         if (b != null && img != null) drawField(canvas, b, img)
-        if (scripting) drawScript(canvas) else drawHud(canvas)
+        if (banner != null) drawBanner(canvas)
+        else if (scripting) drawScript(canvas) else drawHud(canvas)
     }
 
     private fun drawField(canvas: Canvas, b: Battle, img: Bitmap) {
@@ -339,6 +467,14 @@ class BattleView(
             for ((x, y) in r.tiles()) canvas.drawRect(tileRect(x, y), paint)
         }
 
+        aiming?.let { a ->
+            paint.color = Color.argb(110, 255, 60, 60)
+            for (t in a.targets) {
+                val tu = ccz.battle.Units.unit(t)
+                canvas.drawRect(tileRect(b.field.mem.u8(tu + 6), b.field.mem.u8(tu + 7)), paint)
+            }
+        }
+
         val walk = walking
         for (u in b.units) {
             if (u.hidden || (walk != null && walk.first === u)) continue
@@ -348,6 +484,7 @@ class BattleView(
             drawSideBar(canvas, u, u.x * TILE.toFloat(), u.y * TILE.toFloat())
         }
         walk?.let { (u, path, t) -> drawWalking(canvas, b, u, path, t) }
+        drawPopups(canvas)
 
         cursor?.let { (x, y) ->
             paint.style = Paint.Style.STROKE
@@ -438,6 +575,11 @@ class BattleView(
         }
         button(canvas, endTurnRect, "結束回合", width - 24f, lineH)
         button(canvas, guideRect, "情報", endTurnRect.left - 24f, lineH)
+        menu?.let { m ->
+            optionRects.clear()
+            paint.style = Paint.Style.FILL
+            drawOptions(canvas, m.items.map { it.first }, lineH)
+        }
         guidePage?.let { drawGuide(canvas, it) }
     }
 
@@ -511,6 +653,8 @@ class BattleView(
         private const val MS_PER_TILE = 140L
         /** 回合提示自動消失的時間。 */
         private const val BANNER_MS = 1200L
+        /** 攻擊結果顯示的時間。 */
+        private const val COMBAT_MS = 1100L
         private const val FACE = 180f
         private const val TRANSPARENT = 0xF700FF
         private val SIDE_COLORS = mapOf(

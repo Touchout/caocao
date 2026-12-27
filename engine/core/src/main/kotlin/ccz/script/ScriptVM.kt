@@ -23,6 +23,12 @@ sealed interface ScriptEvent {
     data class Moved(val character: Int, val fromX: Int, val fromY: Int, val toX: Int, val toY: Int,
                      val path: List<Int> = emptyList()) : ScriptEvent
 
+    /**
+     * 攻擊或策略的結果（電腦方行動、之後的玩家操作）：狀態已經更新，畫面顯示傷害／回復數字。
+     * [strategy] 0xFF = 物理攻擊；[strategyName] 原始資料的名稱（GBK 解碼，顯示前轉繁體）。
+     */
+    data class Combat(val attacker: Int, val strategy: Int, val strategyName: String, val hits: List<CombatHit>) : ScriptEvent
+
     /** 回合／階段開始的提示（原版 0x44AC28）：turn 從 1 起，side 0 = 我軍、2 = 敵軍。 */
     data class TurnStart(val turn: Int, val side: Int) : ScriptEvent
 
@@ -32,6 +38,10 @@ sealed interface ScriptEvent {
     /** 戰鬥結束：result 是戰場物件 +1（2 = 0x49 战斗结束，通常是勝利；3 = 失敗或回合用完）。 */
     data class BattleEnd(val result: Int) : ScriptEvent
 }
+
+/** 一個單位在這次攻擊裡的變化：HP／MP 前後、是否撤退（HP 0 → 0x40502B 從地圖移除）。 */
+data class CombatHit(val character: Int, val x: Int, val y: Int, val hpBefore: Long, val hpAfter: Long,
+                     val mpBefore: Long, val mpAfter: Long, val defeated: Boolean)
 
 /**
  * 歷史情報的一條：mode 是寫入時變數 4071 的值（格式，1–3），text 開頭的數字是排序用的序號。

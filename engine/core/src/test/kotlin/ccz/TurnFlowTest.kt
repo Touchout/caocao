@@ -54,6 +54,41 @@ class TurnFlowTest {
         assertEquals(listOf(1 to false, 2 to true), seen)
     }
 
+    /** 敵軍行動會攻擊、用策略（0x43AAF7／0x41C0E8），打倒的單位撤退；玩家每回合直接結束。 */
+    @Test
+    fun enemiesFight() {
+        val f = files ?: return
+        val data = GameData(f)
+        val tables = ClassTables(f)
+        for (stage in listOf(0, 8, 22)) {
+            val s = BattleSession(f, data, tables, stage)
+            var setup = true
+            var combats = 0
+            var defeated = 0
+            val strategies = HashMap<String, Int>()
+            var result: Int? = null
+            run loop@{
+                repeat(400000) {
+                    val e = s.next()
+                    when {
+                        e == null && setup -> { setup = false; s.startTurns() }
+                        e == null -> if (s.playerPhase) s.endPlayerPhase() else return@loop
+                        e is ScriptEvent.Choice || e is ScriptEvent.YesNo -> s.answer(1)
+                        e is ScriptEvent.Combat -> {
+                            combats++
+                            defeated += e.hits.count { it.defeated }
+                            strategies.merge(if (e.strategy == 0xFF) "攻擊" else e.strategyName, 1, Int::plus)
+                        }
+                        e is ScriptEvent.BattleEnd -> { result = e.result; return@loop }
+                    }
+                }
+            }
+            println("S_%03d：戰鬥 $combats 次、撤退 $defeated、結果 $result；$strategies；未移植：".format(stage) +
+                s.vm.gaps.entries.sortedByDescending { it.value }.take(12).joinToString { "${it.key} ×${it.value}" })
+            assertTrue(result != null)
+        }
+    }
+
     @Test
     fun s000RunsOutOfTime() {
         val f = files ?: return

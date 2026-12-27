@@ -146,6 +146,7 @@ class AiTest {
                         acts++
                         setup()
                         // 執行層（原版產生順序：每格 → 模式 4 → 執行）
+                    bf.ai.execute = false
                     val action = bf.ai.act(u)
                         val wantUnits = hex(ac.getString("units"))
                         val unitDiff = (0 until wantUnits.size).firstOrNull { wantUnits[it] != mem.u8(Units.UNITS + it) }

@@ -30,5 +30,6 @@ tasks.test {
     project.findProperty("aiVectors")?.let { systemProperty("ccz.aiVectors", it) }
     project.findProperty("attackVectors")?.let { systemProperty("ccz.attackVectors", it) }
     project.findProperty("strategyVectors")?.let { systemProperty("ccz.strategyVectors", it) }
+    project.findProperty("only")?.let { systemProperty("ccz.only", it) }
     testLogging { events("passed", "failed", "skipped"); showStandardStreams = true }
 }

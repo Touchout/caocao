@@ -703,6 +703,59 @@ class BattleField(
         }
     }
 
+    /** 地圖上單位的 (武將, HP, MP)，依格號：攻擊前記下，給畫面算傷害。 */
+    fun snapshot(): Map<Int, Triple<Long, Long, Long>> {
+        val m = HashMap<Int, Triple<Long, Long, Long>>()
+        for (s in 0 until SLOTS) {
+            val u = unit(s)
+            if (mem.u8(u + 0x0C) == 2) m[s] = Triple(mem.u32(u), mem.u32(u + 0x10), mem.u16(u + 0x14).toLong())
+        }
+        return m
+    }
+
+    /** 攻擊／策略後 HP／MP 有變的單位（[gone] = 已撤退的格）。 */
+    fun combatResult(u: Long, strategy: Int, before: Map<Int, Triple<Long, Long, Long>>, gone: List<Int>): ccz.script.ScriptEvent.Combat {
+        val hits = ArrayList<ccz.script.CombatHit>()
+        for ((s, b) in before) {
+            val x = unit(s)
+            if (mem.u32(x) != b.first) continue
+            val hp = mem.u32(x + 0x10)
+            val mp = mem.u16(x + 0x14).toLong()
+            if (hp != b.second || mp != b.third)
+                hits += ccz.script.CombatHit(b.first.toInt(), mem.u8(x + 6), mem.u8(x + 7), b.second, hp, b.third, mp, s in gone)
+        }
+        val name = if (strategy == 0xFF) "" else cast.name(strategy)
+        return ccz.script.ScriptEvent.Combat(mem.u32(u).toInt(), strategy, name, hits)
+    }
+
+    /** 玩家操作的攻擊（0x43DADA）：執行、撤退處理（0x40502B），回傳畫面用的結果。 */
+    fun playerAttack(slot: Int, target: Int): ccz.script.ScriptEvent.Combat {
+        val u = unit(slot)
+        val before = snapshot()
+        fight.playerAttack(u, target)
+        val gone = removeDefeated()
+        return combatResult(u, 0xFF, before, gone)
+    }
+
+    /** 玩家操作的策略（0x42C177 → 0x41C0E8），目標由畫面選。 */
+    fun playerCast(slot: Int, strategy: Int, target: Int): ccz.script.ScriptEvent.Combat {
+        val u = unit(slot)
+        val before = snapshot()
+        cast.cast(u, strategy, target)
+        val gone = removeDefeated()
+        return combatResult(u, strategy, before, gone)
+    }
+
+    /** 0x40502B：地圖上 HP = 0 的單位全部撤退（0x441744(0, 0)）。回傳撤退的格。 */
+    fun removeDefeated(): List<Int> {
+        val out = ArrayList<Int>()
+        for (s in 0 until SLOTS) {
+            val u = unit(s)
+            if (mem.u8(u + 0x0C) == 2 && mem.u32(u + 0x10) == 0L) { removeFromMap(s, false); out += s }
+        }
+        return out
+    }
+
     /** 0x441744 的狀態部分（動畫不做）。 */
     private fun removeFromMap(slot: Int, vanish: Boolean) {
         val u = unit(slot)

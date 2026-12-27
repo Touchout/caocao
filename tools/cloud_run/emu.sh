@@ -48,7 +48,7 @@ push() {
   $ADB root >/dev/null; sleep 5; $ADB wait-for-device
   sh_ "[ -d $APPDIR ]" || launch   # 讓系統先建好 App 的外部資料夾
   sh_ "rm -rf $APPDIR/game && mkdir -p $APPDIR/game"
-  (cd "$ROOT/game/ccz66" && for f in Ekd5.exe *.e5 E5 MAP RS WAV SoundTrk; do $ADB push "$f" "$APPDIR/game/" >/dev/null; done)
+  (cd "$ROOT/game/ccz66" && for f in Ekd5.exe *.e5 E5 MAP RS WAV SoundTrk SV; do $ADB push "$f" "$APPDIR/game/" >/dev/null; done)
   sh_ "chown -R \$(stat -c %u:%g $APPDIR) $APPDIR/game; chmod -R ug+rwX $APPDIR/game; restorecon -R $APPDIR"
 }
 

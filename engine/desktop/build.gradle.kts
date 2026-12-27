@@ -43,3 +43,11 @@ tasks.register<JavaExec>("storyScan") {
     jvmArgs("-Dfile.encoding=UTF-8", "-Dsun.jnu.encoding=UTF-8")
     environment("LC_ALL", "C.UTF-8")
 }
+
+// 做一個停在出陣前的測試存檔
+tasks.register<JavaExec>("makeSave") {
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("ccz.desktop.MakeSaveKt")
+    jvmArgs("-Dfile.encoding=UTF-8", "-Dsun.jnu.encoding=UTF-8")
+    environment("LC_ALL", "C.UTF-8")
+}

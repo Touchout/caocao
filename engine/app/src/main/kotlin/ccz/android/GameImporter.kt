@@ -95,7 +95,7 @@ class GameImporter(private val context: Context) {
         private const val EXE = "Ekd5.exe"
 
         /** 要複製的子資料夾。開場動畫（*.avi）和「修改器與修改記錄」不複製。 */
-        private val DIRS = listOf("E5", "MAP", "RS", "WAV", "SoundTrk")
+        private val DIRS = listOf("E5", "MAP", "RS", "WAV", "SoundTrk", "SV")
 
         /** 除了遊戲檔之外至少再留的空間。 */
         private const val SPARE = 200L shl 20

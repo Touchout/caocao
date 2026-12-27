@@ -12,6 +12,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import kotlin.concurrent.thread
 
@@ -19,7 +20,7 @@ import kotlin.concurrent.thread
 class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (Game.isInstalled(this)) loadStages() else showWelcome()
+        if (Game.isInstalled(this)) showTitle() else showWelcome()
     }
 
     private fun showWelcome(error: String? = null) {
@@ -55,12 +56,78 @@ class MainActivity : Activity() {
                 }
             }
             runOnUiThread {
-                result.onSuccess { loadStages() }.onFailure { showWelcome(it.message ?: it.toString()) }
+                result.onSuccess { showTitle() }.onFailure { showWelcome(it.message ?: it.toString()) }
             }
         }
     }
 
+    /** 目前的子畫面（讀檔清單、關卡清單）按返回回到標題。 */
+    private var sub = false
+
+    private fun showTitle() {
+        sub = false
+        val title = label("曹操傳").apply { textSize = 40f; gravity = Gravity.CENTER; setTextColor(Color.rgb(255, 220, 120)) }
+        fun item(s: String, size: Float, onClick: () -> Unit) = Button(this).apply {
+            text = s
+            textSize = size
+            setOnClickListener { onClick() }
+        }
+        val column = column(title,
+            item("新遊戲", 22f) { startActivity(Intent(this, GameActivity::class.java)) },
+            item("讀取進度", 22f) { loadSaves() },
+            item("關卡測試", 14f) { loadStages() },
+            item("重新匯入遊戲資料夾", 14f) { pickFolder() })
+        column.gravity = Gravity.CENTER
+        column.setPadding(96, 16, 96, 16)
+        setContentView(ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(Color.BLACK)
+            addView(column)
+        })
+    }
+
+    private fun loadSaves() {
+        sub = true
+        setContentView(label("載入中…"))
+        thread {
+            val result = runCatching { Saves.list(this, Game.load(this).second) }
+            runOnUiThread {
+                result.onSuccess { entries ->
+                    if (entries.isEmpty()) {
+                        showScreen("還沒有任何存檔。\n原版的存檔要在匯入遊戲資料夾時一起複製進來（SV 資料夾），可以回標題重新匯入。", "返回") { showTitle() }
+                        return@onSuccess
+                    }
+                    showList(entries.map { it.label }) { pos ->
+                        startActivity(Intent(this, GameActivity::class.java).putExtra(GameActivity.EXTRA_SAVE, entries[pos].file.absolutePath))
+                    }
+                }.onFailure { showWelcome("遊戲檔讀取失敗（${it.message}），請重新匯入") }
+            }
+        }
+    }
+
+    @Deprecated("Activity 的舊 API，這個專案沒有用 AndroidX Activity")
+    override fun onBackPressed() {
+        if (sub) showTitle() else @Suppress("DEPRECATION") super.onBackPressed()
+    }
+
+    private fun showList(items: List<String>, onPick: (Int) -> Unit) {
+        val list = ListView(this).apply {
+            setBackgroundColor(Color.BLACK)
+            fitsSystemWindows = true
+            adapter = object : ArrayAdapter<String>(this@MainActivity, android.R.layout.simple_list_item_1, items) {
+                override fun getView(position: Int, convertView: View?, parent: ViewGroup) =
+                    (super.getView(position, convertView, parent) as TextView).apply {
+                        setTextColor(Color.WHITE)
+                        textSize = 18f
+                    }
+            }
+            setOnItemClickListener { _, _, pos, _ -> onPick(pos) }
+        }
+        setContentView(list)
+    }
+
     private fun loadStages() {
+        sub = true
         setContentView(label("載入中…"))
         thread {
             val result = runCatching {
@@ -81,22 +148,9 @@ class MainActivity : Activity() {
     }
 
     private fun showStages(stages: List<Int>, labels: List<String>) {
-        val items = listOf("［重新匯入遊戲資料夾］") + labels
-        val list = ListView(this).apply {
-            setBackgroundColor(Color.BLACK)
-            adapter = object : ArrayAdapter<String>(this@MainActivity, android.R.layout.simple_list_item_1, items) {
-                override fun getView(position: Int, convertView: View?, parent: ViewGroup) =
-                    (super.getView(position, convertView, parent) as TextView).apply {
-                        setTextColor(if (position == 0) Color.rgb(140, 200, 255) else Color.WHITE)
-                        textSize = 18f
-                    }
-            }
-            setOnItemClickListener { _, _, pos, _ ->
-                if (pos == 0) pickFolder()
-                else startActivity(Intent(this@MainActivity, BattleActivity::class.java).putExtra(BattleActivity.EXTRA_STAGE, stages[pos - 1]))
-            }
+        showList(labels) { pos ->
+            startActivity(Intent(this, BattleActivity::class.java).putExtra(BattleActivity.EXTRA_STAGE, stages[pos]))
         }
-        setContentView(list)
     }
 
     private fun showScreen(text: String, button: String, onClick: () -> Unit) {

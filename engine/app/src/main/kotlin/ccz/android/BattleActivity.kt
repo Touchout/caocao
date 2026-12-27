@@ -10,6 +10,7 @@ import ccz.battle.BattleSession
 import ccz.battle.BattleSetup
 import ccz.data.ClassTables
 import ccz.script.Eex
+import ccz.story.StoryEvent
 import kotlin.concurrent.thread
 
 /**
@@ -68,7 +69,16 @@ class BattleActivity : Activity() {
             }
             // View（GestureDetector）要在主執行緒建立
             runOnUiThread {
-                result.onSuccess { (files, session) -> setContentView(BattleView(this, session, files)) }
+                result.onSuccess { (files, session) ->
+                    setContentView(BattleView(this, session, Art(files), {
+                        var e = session.next()
+                        if (e == null && session.flow == null && session.battle != null) {
+                            session.startTurns()    // 開戰處理跑完，進入回合（原版 0x44EEE5）
+                            e = session.next()
+                        }
+                        e?.let(StoryEvent::Show)
+                    }))
+                }
                     .onFailure { e -> setContentView(message("無法載入 S_%03d：\n".format(stage) + e.message)) }
             }
         }

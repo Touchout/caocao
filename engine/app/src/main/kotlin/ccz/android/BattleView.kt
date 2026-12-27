@@ -29,7 +29,7 @@ import ccz.battle.Sprites
 import ccz.battle.UnitInfo
 import ccz.data.HexzMap
 import ccz.data.HexzMap.Companion.TILE
-import ccz.io.GameFiles
+import ccz.story.StoryEvent
 import ccz.script.ScriptEvent
 import java.util.concurrent.Executors
 
@@ -41,7 +41,11 @@ import java.util.concurrent.Executors
 class BattleView(
     context: Context,
     private val session: BattleSession,
-    private val files: GameFiles,
+    private val art: Art,
+    /** 取下一個事件（在背景執行緒呼叫）：劇情模式是 StorySession.next，關卡測試是 BattleSession。 */
+    private val source: () -> StoryEvent?,
+    /** 劇情模式（null = 關卡測試）。 */
+    private val game: GameScreen? = null,
 ) : View(context) {
     private val data = session.data
     private val battle: Battle? get() = session.battle
@@ -50,11 +54,12 @@ class BattleView(
     private val camera = Matrix()
     private val inverse = Matrix()
     private val sprites = HashMap<Pair<Int, Sprites.Frame>, Bitmap?>()
-    private val faces = HashMap<Int, Bitmap?>()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val grey = Paint().apply { colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) }); alpha = 200 }
-    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 40f }
+    private val overlay = ScriptOverlay(session.data) { art.face(session.face(it)) }
+    private val text = overlay.text
     private val nameText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 220, 120); textSize = 40f; isFakeBoldText = true }
+    private var saveRect = RectF()
     private val endTurnRect = RectF()
     private val guideRect = RectF()
 
@@ -62,7 +67,6 @@ class BattleView(
     private var guidePage: Int? = null
     private val guideLines: List<String>
         get() = session.vm.guide.sortedBy { it.order }.flatMap { Game.tw(it.body).split('\n') }
-    private val optionRects = ArrayList<RectF>()
 
     /** 劇本目前要顯示的事件；null 表示開戰處理跑完、可以操作。 */
     private var event: ScriptEvent? = null
@@ -94,7 +98,7 @@ class BattleView(
         }
 
         override fun onSingleTapUp(e: MotionEvent): Boolean {
-            if (walking != null || busy) return true
+            if (walking != null || busy || popups.isNotEmpty()) return true
             if (scripting) tapScript(e.x, e.y) else tapBattle(e.x, e.y)
             return true
         }
@@ -115,24 +119,25 @@ class BattleView(
     /** 往下執行劇本與回合流程，直到需要畫面處理的事件。 */
     private fun advance() {
         busy = true
-        worker.execute {
-            val r = runCatching {
-                var e = session.next()
-                if (e == null && session.flow == null && session.battle != null) {
-                    session.startTurns()    // 開戰處理跑完，進入回合（原版 0x44EEE5）
-                    e = session.next()
+        val done: (Result<StoryEvent?>) -> Unit = { r ->
+            busy = false
+            r.onSuccess { e ->
+                when (e) {
+                    null -> handle(null)
+                    is StoryEvent.Show -> handle(e.event)
+                    else -> game?.onStory(e)
                 }
-                e
+            }.onFailure { e ->
+                event = ScriptEvent.Message("劇本執行錯誤：${e.message}", 0)
+                scripting = true
+                finished = true
+                invalidate()
             }
-            post {
-                busy = false
-                r.onSuccess { handle(it) }.onFailure { e ->
-                    event = ScriptEvent.Message("劇本執行錯誤：${e.message}", 0)
-                    scripting = true
-                    finished = true
-                    invalidate()
-                }
-            }
+        }
+        if (game != null) game.run({ runCatching(source) }, done)
+        else worker.execute {
+            val r = runCatching(source)
+            post { done(r) }
         }
     }
 
@@ -173,20 +178,32 @@ class BattleView(
             }
             is ScriptEvent.BattleEnd -> {
                 scripting = true
-                finished = true
+                finished = game == null
                 event = ScriptEvent.Message(when (e.result) {
                     2 -> "戰鬥結束（勝利）"
                     3 -> "戰鬥失敗"
                     else -> "戰鬥結束"
-                } + "\n點一下回到選單", 0)
+                } + if (game == null) "\n點一下回到選單" else "\n點一下繼續", 0)
                 invalidate()
+                game?.auto(this) { advance() }
             }
             else -> {
                 scripting = true
                 event = e
                 invalidate()
+                game?.auto(this) { autoTap() }
             }
         }
+    }
+
+    /** 自動測試模式：替玩家點掉對話。 */
+    private fun autoTap() {
+        when (val e = event) {
+            is ScriptEvent.Choice -> session.answer(game!!.autoAnswer(e.options))
+            is ScriptEvent.YesNo -> session.answer(game!!.autoAnswer(null))
+            else -> {}
+        }
+        if (scripting && !busy) advance()
     }
 
     private fun tapScript(x: Float, y: Float) {
@@ -194,7 +211,7 @@ class BattleView(
         if (finished) { (context as? Activity)?.finish(); return }
         when (val e = event) {
             is ScriptEvent.Choice, is ScriptEvent.YesNo -> {
-                val i = optionRects.indexOfFirst { it.contains(x, y) }
+                val i = overlay.optionAt(x, y)
                 if (i < 0) return
                 session.answer(if (e is ScriptEvent.YesNo) (if (i == 0) 1 else 0) else i + 1)
                 advance()
@@ -206,7 +223,7 @@ class BattleView(
     private fun ensureMap() {
         val b = battle ?: return
         if (mapImage != null) return
-        mapImage = BitmapFactory.decodeFile(files.find(HexzMap.imagePath(b.map.id))!!.absolutePath)
+        mapImage = BitmapFactory.decodeFile(art.files.find(HexzMap.imagePath(b.map.id))!!.absolutePath)
         fitHeight()
     }
 
@@ -233,6 +250,10 @@ class BattleView(
             invalidate()
             return
         }
+        if (saveRect.contains(sx, sy) && menu == null && aiming == null) {
+            game?.openSave()
+            return
+        }
         if (endTurnRect.contains(sx, sy)) {
             if (!session.playerPhase || busy || menu != null || aiming != null) return
             select(null)
@@ -241,7 +262,7 @@ class BattleView(
             return
         }
         menu?.let { m ->
-            val i = optionRects.indexOfFirst { it.contains(sx, sy) }
+            val i = overlay.optionAt(sx, sy)
             if (i >= 0) m.items[i].second()
             return
         }
@@ -425,19 +446,18 @@ class BattleView(
     // ---------- 繪製 ----------
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        // 直向螢幕比較窄，字跟著縮，一行對話才放得下
-        val size = minOf(40f, minOf(w, h) / 27f)
-        text.textSize = size
-        nameText.textSize = size
+        overlay.resize(w, h)
+        nameText.textSize = text.textSize
         fitHeight()
     }
 
-    /** 一開始讓地圖塞進畫面：橫向對齊高度（左右可以拖），直向對齊寬度（上下可以拖）。 */
+    /** 一開始讓地圖塞進畫面並置中：橫向對齊高度，直向對齊寬度。 */
     private fun fitHeight() {
         val img = mapImage ?: return
         if (height == 0) return
         val s = if (width >= height) height.toFloat() / img.height else width.toFloat() / img.width
         camera.setScale(s, s)
+        camera.postTranslate(maxOf(0f, (width - img.width * s) / 2), maxOf(0f, (height - img.height * s) / 2))
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -514,54 +534,7 @@ class BattleView(
 
     /** 劇本事件：對話框、訊息、選擇題。 */
     private fun drawScript(canvas: Canvas) {
-        val e = event ?: return
-        optionRects.clear()
-        val lineH = text.textSize * 1.35f
-        paint.style = Paint.Style.FILL
-        when (e) {
-            is ScriptEvent.Dialogue -> {
-                val lines = Game.tw(e.text).split('\n')
-                val boxH = maxOf(FACE + 48f, lineH * (lines.size + 1) + 48f)
-                val top = height - boxH
-                paint.color = Color.argb(215, 10, 10, 30)
-                canvas.drawRect(0f, top, width.toFloat(), height.toFloat(), paint)
-                var x = 24f
-                e.speaker?.let { face(session.face(it)) }?.let {
-                    canvas.drawBitmap(it, null, RectF(24f, top + 24f, 24f + FACE, top + 24f + FACE), null)
-                    x += FACE + 24f
-                }
-                val name = Game.tw(e.speaker?.let { data.characters.getOrNull(it)?.name } ?: e.name)
-                canvas.drawText(name, x, top + 24f + nameText.textSize, nameText)
-                lines.forEachIndexed { i, l -> canvas.drawText(l.trim(), x, top + 24f + nameText.textSize + lineH * (i + 1), text) }
-            }
-            is ScriptEvent.Message -> {
-                val lines = Game.tw(e.text).split('\n')
-                val w = (lines.maxOf { text.measureText(it) } + 96f).coerceAtMost(width - 48f)
-                val h = lineH * lines.size + 64f
-                val r = RectF((width - w) / 2, (height - h) / 2, (width + w) / 2, (height + h) / 2)
-                paint.color = Color.argb(225, 20, 20, 40)
-                canvas.drawRoundRect(r, 20f, 20f, paint)
-                lines.forEachIndexed { i, l -> canvas.drawText(l, r.left + 48f, r.top + 32f + text.textSize + lineH * i, text) }
-            }
-            is ScriptEvent.Choice -> drawOptions(canvas, e.options.map { Game.tw(it) }, lineH)
-            is ScriptEvent.YesNo -> drawOptions(canvas, listOf("是", "否"), lineH)
-            else -> {}
-        }
-    }
-
-    private fun drawOptions(canvas: Canvas, options: List<String>, lineH: Float) {
-        val w = (options.maxOf { text.measureText(it) } + 120f).coerceAtLeast(360f)
-        val h = lineH + 40f
-        val total = options.size * (h + 20f)
-        var y = (height - total) / 2
-        for (o in options) {
-            val r = RectF((width - w) / 2, y, (width + w) / 2, y + h)
-            paint.color = Color.argb(230, 40, 40, 80)
-            canvas.drawRoundRect(r, 20f, 20f, paint)
-            canvas.drawText(o, r.left + 60f, r.centerY() + text.textSize / 3, text)
-            optionRects += r
-            y += h + 20f
-        }
+        overlay.draw(canvas, event ?: return, width, height)
     }
 
     private fun drawHud(canvas: Canvas) {
@@ -572,33 +545,15 @@ class BattleView(
             canvas.drawRect(0f, height - lineH * info.size - 24f, width.toFloat(), height.toFloat(), paint)
             info.forEachIndexed { i, line -> canvas.drawText(line, 24f, height - lineH * (info.size - i - 1) - 24f, text) }
         }
-        button(canvas, endTurnRect, "結束回合", width - 24f, lineH)
-        button(canvas, guideRect, "情報", endTurnRect.left - 24f, lineH)
+        val labels = listOfNotNull("存檔".takeIf { game != null && session.playerPhase }, "情報", "結束回合")
+        val rects = overlay.buttons(canvas, labels, width - 24f, topInset() + 24f)
+        endTurnRect.set(rects[rects.size - 1])
+        guideRect.set(rects[rects.size - 2])
+        saveRect = if (rects.size > 2) rects[0] else RectF()
         menu?.let { m ->
-            optionRects.clear()
-            paint.style = Paint.Style.FILL
-            drawOptions(canvas, m.items.map { it.first }, lineH)
+            overlay.options(canvas, m.items.map { it.first }, width, height)
         }
         guidePage?.let { drawGuide(canvas, it) }
-    }
-
-    /** 右上角的按鈕，right 是右邊界。 */
-    private fun button(canvas: Canvas, r: RectF, label: String, right: Float, lineH: Float) {
-        val w = text.measureText(label) + 48f
-        val top = topInset() + 24f
-        r.set(right - w, top, right, top + lineH + 24f)
-        paint.style = Paint.Style.FILL
-        paint.color = Color.argb(200, 40, 40, 60)
-        canvas.drawRoundRect(r, 16f, 16f, paint)
-        canvas.drawText(label, r.left + 24f, r.bottom - 30f, text)
-    }
-
-    /** 狀態列（含瀏海）的高度：按鈕要放在它下面才按得到。 */
-    @Suppress("DEPRECATION")
-    private fun topInset(): Float {
-        val insets = rootWindowInsets ?: return 0f
-        val cut = if (android.os.Build.VERSION.SDK_INT >= 28) insets.displayCutout?.safeInsetTop ?: 0 else 0
-        return maxOf(insets.systemWindowInsetTop, insets.stableInsetTop, cut).toFloat()
     }
 
     private fun linesPerPage() = maxOf(1, ((height - 160f - topInset()) / (text.textSize * 1.3f)).toInt())
@@ -623,29 +578,12 @@ class BattleView(
         val index = BattleSetup.spriteIndex(data, u.character, u.unitClass, u.side, b.imageOverrides)
         return sprites.getOrPut(index to frame) {
             runCatching {
-                val strip = files.archive("Unit_mov.e5")[index]
+                val strip = art.files.archive("Unit_mov.e5")[index]
                 val full = BitmapFactory.decodeByteArray(strip, 0, strip.size)
                 val m = Matrix().apply { if (frame.mirror) setScale(-1f, 1f) }
-                keyOut(Bitmap.createBitmap(full, 0, frame.index * TILE, TILE, TILE, m, false))
+                Art.keyOut(Bitmap.createBitmap(full, 0, frame.index * TILE, TILE, TILE, m, false))
             }.getOrNull()
         }
-    }
-
-    /** E5/Face.e5 的頭像（120×120）。 */
-    private fun face(index: Int): Bitmap? = faces.getOrPut(index) {
-        runCatching {
-            val b = files.archive("E5/Face.e5")[index]
-            keyOut(BitmapFactory.decodeByteArray(b, 0, b.size))
-        }.getOrNull()
-    }
-
-    private fun keyOut(src: Bitmap): Bitmap {
-        val bmp = src.copy(Bitmap.Config.ARGB_8888, true)
-        val px = IntArray(bmp.width * bmp.height)
-        bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
-        for (i in px.indices) if (px[i] and 0xffffff == TRANSPARENT) px[i] = 0
-        bmp.setPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
-        return bmp
     }
 
     companion object {
@@ -654,8 +592,6 @@ class BattleView(
         private const val BANNER_MS = 1200L
         /** 攻擊結果顯示的時間。 */
         private const val COMBAT_MS = 1100L
-        private const val FACE = 180f
-        private const val TRANSPARENT = 0xF700FF
         private val SIDE_COLORS = mapOf(
             Side.PLAYER to Color.rgb(230, 60, 60),
             Side.ALLY to Color.rgb(240, 170, 40),

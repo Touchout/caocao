@@ -26,6 +26,16 @@ object Equipment {
 
     fun item(id: Int): Long = ITEMS + ITEM_SIZE.toLong() * id
 
+    /** 0x40B444：道具種類：+0x11 < 0x14 → 0（武器）、< 0x1A → 1（防具）、其他 +0x14。 */
+    fun itemKind(mem: EngineMemory, id: Int): Int {
+        val it = item(id)
+        val k = mem.u8(it + 0x11)
+        return when { k < 0x14 -> 0; k < 0x1A -> 1; else -> mem.u8(it + 0x14) }
+    }
+
+    /** 0x40B4E1：寶物（0x40B444 ≤ 1 而且 +0x11 是奇數）。 */
+    fun isTreasure(mem: EngineMemory, id: Int): Boolean = itemKind(mem, id) <= 1 && mem.u8(item(id) + 0x11) % 2 == 1
+
     /** 0x4067CE：道具 +0x11（種類）加成的能力項目；0xFF = 沒有。 */
     fun kindStat(mem: EngineMemory, id: Int): Int {
         val k = mem.u8(item(id) + 0x11)

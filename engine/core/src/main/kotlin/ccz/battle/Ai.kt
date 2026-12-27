@@ -958,7 +958,7 @@ class Ai(private val bf: BattleField) {
             if (p[0].toInt() and 0xff != 0xFF) {
                 val slot = slotOf(u)
                 val ghost = mem.u8(u + 0x0D) and 0x80 != 0
-                if (ghost) bf.gapNote("0x45503F 幽靈單位移動")
+                // 幽靈單位走 0x45503F（畫面捲動），一般單位 0x441488（畫面）
                 bf.setOccupant(mem.u8(u + 6), mem.u8(u + 7), 0xFF)
                 var i = 0
                 while (pos(u) != best && i < 0x100) {
@@ -991,9 +991,34 @@ class Ai(private val bf: BattleField) {
 
     /** 0x467C9E：特殊行動（[0x505FDC] = 0 而且 0x4225FB 成立時，兵種表 0x4D2200）。還沒移植，遇到時記 gap。 */
     private fun special(u: Long): Boolean {
-        if (mem.u8(0x505FDCL) != 0 || mem.u8(0x505F6CL) != 0) return false
+        if (mem.u8(0x505FDCL) != 0) return false
+        if (specialLevel(u) == 0) return false
         if (mem.u8(0x4D2200L + group(u)) != 0) bf.gapNote("0x467C9E 特殊行動")
         return false
+    }
+
+    /** 0x4225FB != 0（給攻擊執行用）。 */
+    fun specialAttack(u: Long): Boolean = specialLevel(u) != 0
+
+    /**
+     * 0x4225FB：[0x505F6C] ≠ 0 → 0。兵種表 0x4D2200 有值：門檻 = 那個策略資料（0x4A7510 + 16 × (值 + 0x4F)）+0x0E，成立回傳 2；
+     * 沒有：我方操作 → 非 0（原版回傳 ecx 高位 + 1）；否則門檻 [0x505F74]。健康狀態第 1 組 → 0；氣（[0x501C00 + 武將]）< 門檻 → 0。
+     */
+    fun specialLevel(u: Long): Int {
+        if (mem.u8(0x505F6CL) != 0) return 0
+        val cl = mem.u8(0x4D2200L + group(u))
+        var k = 0
+        val th: Int
+        if (cl != 0) {
+            k = 1
+            th = mem.u8(0x4A7510L + 16L * (cl + 0x4F) + 0x0E)
+        } else {
+            if (mem.u8(u + 0x0E) == 7) return 1
+            th = mem.u8(0x505F74L)
+        }
+        if (Units.health(mem, u, 4) != 0) return 0
+        if (mem.u8(0x501C00L + mem.u32(u)) < th) return 0
+        return k + 1
     }
 
     companion object {

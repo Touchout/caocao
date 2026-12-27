@@ -545,6 +545,8 @@ class Combat(private val bf: BattleField) {
     }
 
     /** 0x43786B(機率, 方式)：[0x505FB4] < 2 而且方式 ≠ 2 → 序列表 [0x505FB4]（計數器 0x501BF6）的值 ≤ 機率；否則真亂數。 */
+    fun chanceRollPublic(rate: Int, mode: Int) = chanceRoll(rate, mode)
+
     private fun chanceRoll(rate: Int, mode: Int): Boolean {
         val k = mem.u8(0x505FB4L)
         if (mode == 2 || k >= 2) return rng.chance(rate and 0xff)

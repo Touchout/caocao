@@ -37,6 +37,8 @@ class BattleField(
     val combat by lazy { Combat(this) }
     /** 記一筆還沒移植的原版路徑。 */
     fun gapNote(s: String) = gap(s)
+    /** 物理攻擊的執行（0x43AAF7、0x4064F1）。 */
+    val fight by lazy { Fight(this) }
     /** 策略的判定、傷害、命中。 */
     val strategies by lazy { Strategies(this) }
     /** 電腦方的行動評估（0x43A55E…）。 */
@@ -541,6 +543,9 @@ class BattleField(
      * 縱向距離大於橫向取南北，否則取東西（相等時取東西）。a 或 b 是 0xFF、或 a == b 時回傳 a（或 b）目前的朝向。
      * 設定 a／b：a 朝向結果的四方向、b 朝向相反方向。
      */
+    /** 0x435539(a, b, 0, 1, 0)：a 轉向 b，回傳方向。 */
+    fun faceToward(a: Int, b: Int): Int = direction(a, b, false, true, false)
+
     private fun direction(a: Int, b: Int, eight: Boolean, setA: Boolean, setB: Boolean): Int {
         if (a == b || b == 0xFF) return mem.u8(unit(a) + 0x0F)
         if (a == 0xFF) return mem.u8(unit(b) + 0x0F)

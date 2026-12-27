@@ -145,7 +145,7 @@ def main(argv):
                 },
                 "writes": sorted(writes),
             })
-        result.append({"stage": stage, "groups": groups})
+        result.append({"stage": stage, "chars": base_chars.hex(), "groups": groups})
         print(f"S_{stage:03d}：{per} 組，沒跑完 {sum(1 for x in groups if not x['ok'])}", file=sys.stderr)
     with open(out, "w") as f:
         json.dump(result, f)

@@ -192,6 +192,9 @@ class Search(private val bf: BattleField, private val gap: (String) -> Unit) {
         return f(a) != f(b)
     }
 
+    /** 0x42E2B7（分類函式 0x42E2ED）：兩個單位依格號分類不同。 */
+    fun hostileBySlot(a: Long, b: Long): Boolean = slotCategory(a) != slotCategory(b)
+
     /** 0x42E2ED：依格號的陣營分類（格 0–19 我軍、20–59 友軍、60 起看 +5）。 */
     private fun slotCategory(u: Long): Int {
         val slot = ((u - Units.UNITS) / Units.SIZE).toInt()

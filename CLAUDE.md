@@ -25,6 +25,16 @@
 - 新發現的格式寫進 `docs/formats.md`，戰鬥／引擎邏輯寫進 `docs/battle.md`，位址用 VA（image base 0x400000）。
 - 每版 App 出 APK（`out/caocao-<版本>-debug.apk`）傳給使用者實機測試。
 
+## 模型分工與省 token（使用者 2026-12-27 要求，試行中）
+- **Opus（主對話）只做規劃、架構、關鍵推理**：讀原版函式、決定怎麼移植、拆工作、審查結果。
+- **實作、寫程式、跑測試、大量輸出的工作交給 Sonnet 子代理**（Agent 工具，`model: sonnet`）：給它明確的檔案、函式位址、
+  驗收條件（哪個測試要過），回報只要結論與數字，不要整段輸出。
+- 子代理卡住（同一問題兩輪沒進展、比對不一致找不到原因）才回到 Opus 推理；由模型自己判斷。
+- **控制 context**：大量輸出（反組譯、測試報表、向量）交給子代理或寫進檔案再取摘要；交接資訊隨時寫進 `docs/progress.md`，
+  讓新對話隨時能接手。需要換新對話時先寫好交接再說明。
+- **畫面回報**：模型自己檢查用數值比對 + 少量靜態截圖（`:desktop:run` 預覽）；只有需要使用者判斷手感（攻擊、走位）時才錄短動畫。
+- **統計 token**：每版做完跑 `python3 tools/token_usage.py --since <開始時間>`，依模型記進 `docs/progress.md`「token 用量」。
+
 ## 引擎
 `engine/`（Kotlin）：`core` 純 JVM 邏輯、`app` Android、`desktop` 預覽工具。建置方式見 `engine/README.md`。
 VM 上的遊戲目錄有 ASCII 符號連結 `game/ccz66`，跑 Gradle 時用它。

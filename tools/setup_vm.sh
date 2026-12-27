@@ -55,6 +55,6 @@ python3 "$ROOT/tools/re/dump_memory.py" "$GAME" "$ROOT/out/expected_memory.bin" 
 python3 "$ROOT/tools/re/gen_attr_vectors.py" "$GAME" "$ROOT/out/attr_vectors.json" >/dev/null
 python3 "$ROOT/tools/re/gen_stats_vectors.py" "$GAME" "$ROOT/out/stats_vectors.json" >/dev/null
 python3 "$ROOT/tools/re/gen_hpmp_vectors.py" "$GAME" "$ROOT/out/hpmp_vectors.json" >/dev/null
-python3 "$ROOT/tools/re/story_trace.py" "$GAME" "$ROOT/out/story_vectors.json" 1 2,1,2,2,1,1,1,1,1,1,1 >/dev/null
+python3 "$ROOT/tools/re/story_trace.py" "$GAME" "$ROOT/out/story_vectors.json" 145 2,1,2,2,1,1,1,1,1,1,1 >/dev/null
 
 echo "== 完成。建置：cd engine && ./gradlew :core:test :app:assembleDebug -Pgame=$GAME"

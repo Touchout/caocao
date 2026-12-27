@@ -7,7 +7,7 @@
 檢查三次戰場事件（回合開始等時機），再直接設成勝利（同引擎的 StoryTest：敵軍全部撤退、旗標 100），由 0x4180C1 跑完
 scene 1／2。回合流程、0x44EBE8 戰後的單位處理沒有執行。
 
-用法：python3 tools/re/story_trace.py <遊戲目錄> [輸出，預設 out/story_vectors.json] [停在哪個計數，預設 1（S_000）] [選擇，逗號分隔]
+用法：python3 tools/re/story_trace.py <遊戲目錄> [輸出，預設 out/story_vectors.json] [停在哪個計數，預設 1（S_000）；StoryTest 要 145] [選擇，逗號分隔]
 """
 import json
 import os

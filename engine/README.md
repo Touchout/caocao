@@ -30,6 +30,10 @@ Maven Central 常回 429，`settings.gradle.kts` 先走 Google 的 Maven Central
 匯入先寫到暫存資料夾，全部成功才換上，中途失敗不會留下不完整的資料。
 也可以手動把檔案放到 `Android/data/ccz.android/files/game/`。
 
+## v0.7：從新遊戲開始玩
+
+標題「新遊戲」或「讀取進度」。存檔在 `Android/data/ccz.android/files/SV/`（原版格式）。下面是 v0.4 的戰場說明。
+
 ## 目前進度（v0.4 劇本）
 
 - 關卡清單（名稱來自 Imsg.e5）；選遊戲資料夾自動匯入

@@ -7,7 +7,11 @@
 
 - 重現對象：**新改曹操傳 6.6 修正版**（使用者決定，不是原版）。
 - 成品：Android App（Kotlin，`engine/`），執行時讀玩家自己的遊戲檔，所有文字顯示繁體（台灣用字）。
-- 最新 APK：**v0.6.0**（`out/caocao-0.6.0-debug.apk`，2026-12-27）：敵軍／友軍會照原版 AI 攻擊、用策略，
+- 最新 APK：**v0.7.0**（`out/caocao-0.7.0-debug.apk`，2026-12-27，versionCode 70）：標題「新遊戲／讀取進度」，從新遊戲一路玩
+  （R 城內 → S 戰場）、城內畫面（背景、人物走路、對話、營帳按鈕）、出陣畫面、存檔（20 格）、讀 App 存檔與原版 SV 存檔。
+  Android 模擬器上跑過 新遊戲 → 潁川之戰第 2 回合、讀檔、出陣 → S_001（截圖 `out/shots/v070-*.png`）。還沒實機測。
+  要讀原版存檔得重新匯入遊戲資料夾（匯入清單多了 `SV/`）。倉庫／買／賣顯示「尚未開放」。
+- 前一版 **v0.6.0**（`out/caocao-0.6.0-debug.apk`，2026-12-27）：敵軍／友軍會照原版 AI 攻擊、用策略，
   打倒的單位撤退；我軍移動後有「攻擊／策略／待機」選單，選目標後執行，畫面飄傷害／回復數字。還沒實機測（使用者開車中），
   畫面用桌面預覽截圖確認。
 - v0.4.6（`out/caocao-0.4.6-debug.apk`，2026-10-23）：右上按鈕避開狀態列（使用者回報按不到）；
@@ -100,7 +104,13 @@
      仍有差：指南清單、0x58 地形、0x75 形象、`aiOf` 讀檔後沒還原。
    - 發現：行動旗標由回合提示 0x44AC28 清（`TurnFlow.turnBanner`）；**之前引擎敵軍行動一次後就不再動**，已修。
      `BattleUnit.moved` 改存單位 +0x0D bit 0x02（玩家路徑設同一位元是推測），`Battle.startPlayerPhase` 拿掉。
-5. [ ] App：開新遊戲一路玩、存讀檔；出 v0.7.0 APK。
+5. [x] App v0.7.0：`GameActivity`（依 `StorySession` 事件切換 `CityView`／`BattleView`）、`ScriptOverlay`（對話框共用）、
+   出陣畫面、`Saves.kt`（App 的 `SV/SV001–020.E5S`，原版 `game/SV/` 唯讀）。舊的關卡清單留在標題「關卡測試」。
+   - 自動測試：`adb shell am start -n ccz.android/.GameActivity --ei auto 100 --es answers 2,1,2,2,1,1,1,1,1,1,1`
+     （自動點掉對話；`--ei steps N` 停在第 N 個對話；`--es save <路徑>` 直接讀檔）。需要 `adb root`。
+   - 出陣畫面用的測試存檔：`./gradlew :desktop:makeSave --args="<遊戲> <輸出.E5S>"`（R_001 營帳按鈕剛出現）。
+   - 簡化（沒照原版）：走路路線先 x 後 y、每格 70ms；人物遮擋順序依 x+y；大地圖頭像用縮小的對話頭像；
+     沒有音樂音效、場所名、轉場效果；點人物沒有長按看資料。
 
 0. [x] 方法 2 的軌跡比對工具，S_000、S_002 scene 0 完全一致（細節見 `docs/script.md`「軌跡比對」、`docs/methodology.md`）。
    做完的：開新遊戲記憶體（`NewGame`）、武將屬性 0x78（`Attributes`）、能力值與 0x38（`Stats`）、讀參數的變數參照

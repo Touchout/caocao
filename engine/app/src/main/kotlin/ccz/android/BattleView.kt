@@ -172,7 +172,8 @@ class BattleView(
                 select(null)
                 scripting = false
                 event = null
-                info = listOf(Game.tw(data.stageNames.getOrElse(session.stage) { "" }) + "　第 ${b?.turn ?: 1} 回合：我軍行動",
+                val name = Game.tw(data.stageNames.getOrElse(session.stage) { "" }).trim()
+                info = listOf((if (name.isEmpty()) "" else "$name　") + "第 ${b?.turn ?: 1} 回合：我軍行動",
                     "點選武將移動，完成後按「結束回合」")
                 invalidate()
             }

@@ -38,7 +38,7 @@ object Saves {
         val b = file.readBytes()
         if (!SaveFile.isSave(b)) return null
         fun u16(p: Int) = (b[p].toInt() and 0xff) or ((b[p + 1].toInt() and 0xff) shl 8)
-        fun str(p: Int, max: Int) = Game.tw(GameFiles.cString(b, p, max)).replace('\n', ' ').trim()
+        fun str(p: Int, max: Int) = Game.tw(GameFiles.cString(b, p, max)).replace(Regex("[\\n\\uE000-\\uF8FF\\uFFFD]"), " ").trim()
         val counter = u16(SaveFile.COUNTER_OFFSET)
         val battle = counter % 2 == 1
         val n = counter / 2

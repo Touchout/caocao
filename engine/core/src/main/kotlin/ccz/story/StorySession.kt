@@ -14,6 +14,7 @@ import ccz.data.Join
 import ccz.data.NewGame
 import ccz.data.Stats
 import ccz.io.GameFiles
+import ccz.save.SaveFile
 import ccz.script.Attributes
 import ccz.script.Eex
 import ccz.script.EngineMemory
@@ -107,7 +108,11 @@ class StorySession(
 
     private fun gap(s: String) { gaps.merge(s, 1, Int::plus) }
 
+    /** 讀檔後第一個要回傳的事件。 */
+    private var pendingLoad: StoryEvent? = null
+
     fun next(): StoryEvent? {
+        pendingLoad?.let { pendingLoad = null; return it }
         while (true) {
             when (state) {
                 State.LOAD -> return load()
@@ -132,6 +137,49 @@ class StorySession(
                 State.OVER -> return null
             }
         }
+    }
+
+    // ---- 存檔／讀檔 ----
+
+    /** 可以存檔：城內等玩家（[StoryEvent.CityIdle]）或戰場上我軍操作中。 */
+    val canSave: Boolean
+        get() = when (state) {
+            State.CITY -> loaded && vm.idle
+            State.BATTLE -> battle?.let { it.playerPhase && it.vm.idle } == true
+            else -> false
+        }
+
+    /**
+     * 產生原版格式的存檔（0x40531A）；不能存時回傳 null。[time]：SYSTEMTIME 8 個 word（見 [SaveFile.write]）。
+     */
+    fun save(time: IntArray? = null): ByteArray? {
+        if (!canSave) return null
+        vm.saveState()
+        return SaveFile.write(mem, battle?.field?.occupant, time)
+    }
+
+    /** 讀檔後接著跑（0x42BF8A：依關卡計數 0x417EEA 載入劇本，不重跑，回主迴圈）。 */
+    private fun resume(save: SaveFile.Loaded) {
+        val n = counter / 2
+        val battleStage = counter % 2 == 1
+        require(battleStage == save.battle) { "存檔的關卡計數 $counter 跟遊戲狀態對不上" }
+        val name = "%s_%03d".format(if (battleStage) "S" else "R", n)
+        sortie = Deployment.roster(mem)
+        if (battleStage) {
+            city.resetCamp()
+            val b = BattleSession(files, data, tables, n, mem, sortie = sortie, resume = save.occupancy!!)
+            battle = b
+            vm = b.vm
+            state = State.BATTLE
+        } else {
+            script = files.bytes("RS/$name.eex")
+            vm = ScriptVM(script, mem, this)
+            vm.restoreState()
+            city.afterLoad()
+            state = State.CITY
+        }
+        loaded = true
+        pendingLoad = StoryEvent.Script(counter, name)
     }
 
     /** 0x417EEA：依關卡計數載入劇本。 */
@@ -410,6 +458,19 @@ class StorySession(
     }
 
     override fun characterByName(name: String): Int? = nameIndex[name] ?: nameIndex[Zh.toTraditional(name)]
+
+    companion object {
+        /**
+         * 讀原版格式的存檔（0x41888D）接著玩。[settings]：系統檔 SV\SV.E5S（可省略）。
+         * 第一次 [next] 回傳 [StoryEvent.Script]；之後城內直接是目前的 [city]、戰場是我軍操作。
+         */
+        fun load(files: GameFiles, data: GameData, tables: ClassTables, bytes: ByteArray, settings: ByteArray? = null): StorySession {
+            val mem = EngineMemory(files.bytes("Ekd5.exe"))
+            NewGame.init(mem, files)
+            val loaded = SaveFile.read(bytes, mem, settings, files.archive("Data.e5")[0])
+            return StorySession(files, data, tables, mem).also { it.resume(loaded) }
+        }
+    }
 
     /** 對話頭像在 Face.e5 的索引（原版 0x40765C），同 [BattleSession.face]。 */
     fun face(character: Int): Int {

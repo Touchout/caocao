@@ -208,7 +208,7 @@ class StoryTest {
     }
 }
 
-private object WinBattle {
+internal object WinBattle {
     fun retreatEnemies(mem: ccz.script.EngineMemory) {
         for (slot in 0x3C until 0xFA) {
             val u = ccz.battle.Units.unit(slot)

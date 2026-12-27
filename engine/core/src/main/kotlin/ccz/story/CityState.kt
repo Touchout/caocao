@@ -197,6 +197,17 @@ class CityState(private val mem: EngineMemory) {
         blackout = false
     }
 
+    /**
+     * 讀檔後（0x414DBE → 0x42A049，[0x4AB020] = 1）：人物照讀回的表重畫；營帳按鈕重建，[0x501FFF] ≠ 0 才顯示
+     * （0x419959(參數 = [0x501FFF] == 0)）。
+     */
+    fun afterLoad() {
+        campCreated = true
+        campShown = mem.u8(CAMP_ALLOWED) != 0
+        blackout = false
+        mapHeads.clear()
+    }
+
     /** 按鈕視窗全部收掉（換到戰場）。 */
     internal fun resetCamp() { campCreated = false; campShown = false }
 

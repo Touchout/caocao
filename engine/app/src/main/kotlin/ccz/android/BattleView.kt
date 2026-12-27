@@ -164,7 +164,6 @@ class BattleView(
                 postDelayed({ if (event === shown && !busy) advance() }, BANNER_MS)
             }
             ScriptEvent.PlayerPhase -> {
-                b?.startPlayerPhase()
                 select(null)
                 scripting = false
                 event = null

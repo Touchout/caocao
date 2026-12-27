@@ -53,6 +53,22 @@ class BattleField(
     val width get() = mem.u8(MAP_WIDTH)
     val height get() = mem.u8(MAP_HEIGHT)
 
+    /**
+     * 讀戰場存檔後（0x44D0AF）：單位表與全域資料已經由 [ccz.save.SaveFile.read] 讀回，只重新載入地圖、放回佔位表，
+     * 勝敗 +1、行動方 +0x10、+0x500 清 0。0x58 改過的地形沒有存在這裡（缺口）。
+     */
+    fun restore(occupancy: ByteArray) {
+        val b = BattleTests.BATTLE
+        mem.setU8(b + 1, 0)
+        mem.setU8(b + 0x10, 0)
+        mem.setU32(b + 0x500, 0)
+        mem.setU8(0x4B4234L, 0)
+        mem.setU32(0x497738L, 0)    // 0x44F087
+        mem.setU8(MAP_WIDTH, map.width)
+        mem.setU8(MAP_HEIGHT, map.height)
+        occupancy.copyInto(occupant)
+    }
+
     fun init() {
         // 0x44D2CA 開頭：戰場物件 0x4B3D08 的勝敗 +1、回合 +2 = 0，回合上限 +3 = VM +0x3D0E，天氣 +4／+0x11 取 0x496E21，行動方 +0x10 = 0
         val b = BattleTests.BATTLE

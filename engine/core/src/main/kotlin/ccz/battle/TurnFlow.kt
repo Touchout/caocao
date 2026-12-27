@@ -10,7 +10,12 @@ import java.nio.charset.Charset
  * [Step.Events] 檢查戰場事件（0x44C601）、[Step.Show] 顯示事件、[Step.Player] 等玩家操作完。
  * 還沒移植的部分（回合開始的單位處理、天氣、電腦方行動）記在 [gap]。
  */
-class TurnFlow(private val bf: BattleField, private val gap: (String) -> Unit) {
+class TurnFlow(
+    private val bf: BattleField,
+    /** 讀檔接續（0x44EEE5 的參數）：第一回合不清行動旗標、不檢查回合開始事件、不做回合開始處理，直接回到我軍操作。 */
+    private var resume: Boolean = false,
+    private val gap: (String) -> Unit,
+) {
     sealed interface Step {
         data object Events : Step
         data class Show(val event: ScriptEvent) : Step
@@ -33,8 +38,9 @@ class TurnFlow(private val bf: BattleField, private val gap: (String) -> Unit) {
                 break
             }
             mem.setU8(WEATHER_BUSY, 0)
-            if (turn != 0) gap("0x449F91 天氣變化")
+            if (turn != 0 && !resume) gap("0x449F91 天氣變化")
             oneTurn()
+            resume = false
             if (result == 5) { gap("戰場物件 +1 = 5 的結束（0x4364BD…）"); break }
             mem.setU8(BATTLE + 2, turn + 1)
         }
@@ -44,18 +50,21 @@ class TurnFlow(private val bf: BattleField, private val gap: (String) -> Unit) {
 
     /** 0x44ED7F：回合提示、行動方 0、檢查事件（第一回合兩次）、我軍與友軍的回合開始處理、我軍操作、電腦方。 */
     private suspend fun SequenceScope<Step>.oneTurn() {
-        yield(Step.Show(ScriptEvent.TurnStart(turn + 1, 0)))    // 0x44AC28(回合 + 1, 0, 0, 0)
-        mem.setU8(BATTLE + 0x10, 0)
-        yield(Step.Events)
-        if (turn == 0) yield(Step.Events)
-        if (result != 0) {
-            mem.setU32(BATTLE + 0x504, 0)    // 直接進 0x44E825，馬上因為 +1 ≠ 0 結束
-            return
+        turnBanner(clear = !resume)
+        yield(Step.Show(ScriptEvent.TurnStart(turn + 1, 0)))    // 0x44AC28(回合 + 1, 0, 接續, 0)
+        if (!resume) {
+            mem.setU8(BATTLE + 0x10, 0)
+            yield(Step.Events)
+            if (turn == 0) yield(Step.Events)
+            if (result != 0) {
+                mem.setU32(BATTLE + 0x504, 0)    // 直接進 0x44E825，馬上因為 +1 ≠ 0 結束
+                return
+            }
+            if (mem.u8(PHASE_KIND) != 2) mem.setU8(PHASE_KIND, 0)
+            phaseStart(0)
+            bf.rng.shuffle(0x508998L)                                     // 0x423490
+            if ((0 until 10).any { mem.u8(0x501AE4L + 3 * it) != 0xFF }) gap("0x40EC9D 計時的效果（0x501AE1）")
         }
-        if (mem.u8(PHASE_KIND) != 2) mem.setU8(PHASE_KIND, 0)
-        phaseStart(0)
-        bf.rng.shuffle(0x508998L)                                     // 0x423490
-        if ((0 until 10).any { mem.u8(0x501AE4L + 3 * it) != 0xFF }) gap("0x40EC9D 計時的效果（0x501AE1）")
         mem.setU32(BATTLE + 0x520, 1)
         yield(Step.Player)
         mem.setU32(BATTLE + 0x520, 0)
@@ -72,6 +81,7 @@ class TurnFlow(private val bf: BattleField, private val gap: (String) -> Unit) {
         for (k in 0..1) {
             if (result != 0) break
             if (k == 1) {
+                turnBanner(clear = true)
                 yield(Step.Show(ScriptEvent.TurnStart(turn + 1, 2)))    // 0x44AC28(回合 + 1, 1, 0, 2)
                 mem.setU8(BATTLE + 0x10, 2)
                 yield(Step.Events)
@@ -131,6 +141,18 @@ class TurnFlow(private val bf: BattleField, private val gap: (String) -> Unit) {
                 }
             }
         }
+    }
+
+    /** 0x44AC28 回合提示（第三個參數 = 接續，0 時）：250 格清 +0x0D bit 6（已移動、已行動）、+0x22 dword、0x508B00。 */
+    private fun turnBanner(clear: Boolean) {
+        if (!clear) return
+        for (i in 0 until BattleField.SLOTS) {
+            val u = Units.unit(i)
+            mem.setU8(u + 0x0D, mem.u8(u + 0x0D) and 6.inv())
+            mem.setU32(u + 0x22, 0)
+            mem.setU8(0x508B00L + i, 0)
+        }
+        mem.setU8(0x501BF9L, 0xFF)
     }
 
     /**

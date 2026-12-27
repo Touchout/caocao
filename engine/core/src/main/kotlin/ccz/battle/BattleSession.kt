@@ -38,6 +38,8 @@ class BattleSession(
      * 見 docs/progress.md 路線圖 v0.7。
      */
     val testArmy: Boolean = false,
+    /** 讀戰場存檔接續：存檔的佔位表（[mem] 要已經用 SaveFile.read 讀好）。null = 新開戰。 */
+    resume: ByteArray? = null,
 ) : ScriptHost {
     val vm = ScriptVM(files.bytes("RS/S_%03d.eex".format(stage)), mem, this)
 
@@ -69,16 +71,6 @@ class BattleSession(
             m.putIfAbsent(Zh.toTraditional(c.name), c.id)
         }
         m
-    }
-
-    init {
-        // 開新遊戲：原版載入資料後的記憶體（傳入的記憶體已經有了就沿用，例如接續上一關）
-        if (mem.u32(Characters.PTR) != Characters.ARRAY) {
-            NewGame.init(mem, files)
-            if (testArmy) sortie.forEach { mem.setU8(Characters.addr(mem, it) + 0x2A, 0) }
-            Deployment.setRoster(mem, sortie)
-        }
-        vm.start(0)
     }
 
     /** 還要檢查幾次戰場事件（0x44C601：最多 section 數次，每次執行最後一個條件成立的事件）。 */
@@ -146,7 +138,7 @@ class BattleSession(
     /** 開戰處理跑完後開始回合流程（原版戰場主函式 0x44F058 → 回合迴圈 0x44EEE5）。 */
     fun startTurns() {
         val f = field ?: return
-        if (flow == null) flow = TurnFlow(f) { vm.gaps.merge(it, 1, Int::plus) }
+        if (flow == null) flow = TurnFlow(f, resumed) { vm.gaps.merge(it, 1, Int::plus) }
     }
 
     /** 玩家的單位行動完（原版 0x4065D9：檢查戰場事件）。 */
@@ -156,6 +148,32 @@ class BattleSession(
     fun endPlayerPhase() { playerPhase = false }
 
     fun answer(value: Int) = vm.answer(value)
+
+    private var resumed = false
+
+    init {
+        // 開新遊戲：原版載入資料後的記憶體（傳入的記憶體已經有了就沿用，例如接續上一關）
+        if (mem.u32(Characters.PTR) != Characters.ARRAY) {
+            NewGame.init(mem, files)
+            if (testArmy) sortie.forEach { mem.setU8(Characters.addr(mem, it) + 0x2A, 0) }
+            Deployment.setRoster(mem, sortie)
+        }
+        if (resume == null) vm.start(0) else restore(resume)
+    }
+
+    /** 0x44F058 讀檔路徑：不重跑開戰處理；地圖用存檔裡的 [0x510CFE]（0x44D0AF）。 */
+    private fun restore(occupancy: ByteArray) {
+        vm.restoreState()
+        val map = HexzMap.load(files, mem.u16(MAP_ID))
+        val nf = BattleField(mem, map, rawCharacters) { vm.gaps.merge(it, 1, Int::plus) }
+        nf.restore(occupancy)
+        field = nf
+        tests = BattleTests(nf, results) { vm.gaps.merge(it, 1, Int::plus) }
+        battle = Battle(data, tables, map, nf)
+        setupDone = true
+        resumed = true
+    }
+
 
     private fun onBattle(f: (Battle) -> Unit) {
         val b = battle

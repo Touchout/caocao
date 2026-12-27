@@ -96,7 +96,10 @@
 3. [~] 正式出陣畫面：規則（0x418597）移植完成（`Deployment.sortiePlan/sortieCommit`，`SortieTest` 600 筆一致）。
    發現 0x4A（來源 0）永遠不開畫面，只有營帳出陣按鈕能選人。App 的畫面還沒做。
 4. [x] 存檔格式與引擎讀寫 `save/SaveFile.kt`（`docs/formats.md`「SV.E5S」）：跟原版存／讀逐 byte 一致，216 個真實存檔讀寫 0 差異。
-   未接：StorySession／App 要在存檔前寫 VM 欄位、讀檔後按計數載劇本；引擎自己的狀態跟原版仍有差（指南緩衝、人物物件表 0x49CF68、VM scene）。
+   - [x] 讀檔續跑（2026-12-27）：`StorySession.save()/load()`、戰場接續直接回我軍操作（`docs/script.md`「讀檔後怎麼接著玩」，`ResumeTest`）。
+     仍有差：指南清單、0x58 地形、0x75 形象、`aiOf` 讀檔後沒還原。
+   - 發現：行動旗標由回合提示 0x44AC28 清（`TurnFlow.turnBanner`）；**之前引擎敵軍行動一次後就不再動**，已修。
+     `BattleUnit.moved` 改存單位 +0x0D bit 0x02（玩家路徑設同一位元是推測），`Battle.startPlayerPhase` 拿掉。
 5. [ ] App：開新遊戲一路玩、存讀檔；出 v0.7.0 APK。
 
 0. [x] 方法 2 的軌跡比對工具，S_000、S_002 scene 0 完全一致（細節見 `docs/script.md`「軌跡比對」、`docs/methodology.md`）。

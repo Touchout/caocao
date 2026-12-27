@@ -170,7 +170,13 @@ class ScriptVM(private val data: ByteArray, val mem: EngineMemory, private val h
     fun peekOp(): Int = if (pc + 1 < data.size) u16(pc) else 0
 
     /** 存檔／讀檔用：目前的 scene 寫進原版 VM 物件 +4（0x40FFEA 存 5 個 word，見 SaveFile.VM_WORDS）。 */
-    fun saveState() = mem.setU32(VM_SCENE, scene.toLong())
+    fun saveState() {
+        mem.setU32(VM_SCENE, scene.toLong())
+        // 存檔只能在沒有事件執行中的時候：+0x10 = 0xFFFF；+0x14、+0x24 照實際存檔的樣子（-1、這個 scene 的 section 數）
+        mem.setU16(VM_SCENE - 4 + 0x10, 0xFFFF)
+        mem.setU32(VM_SCENE - 4 + 0x14, 0xFFFFFFFFL)
+        mem.setU32(VM_SCENE - 4 + 0x24, if (scene < sceneCount) sections(scene).size.toLong() else 0L)
+    }
 
     /** 讀檔後（0x41888D）：從 VM+4 接著跑；區塊狀態原版沒有存，停在事件之間。 */
     fun restoreState() {

@@ -63,8 +63,4 @@ class Battle(val data: GameData, val tables: ClassTables, val map: HexzMap, val 
         return path
     }
 
-    /** 我軍階段開始：清除「已行動」（回合數由 TurnFlow 管）。 */
-    fun startPlayerPhase() {
-        views.forEach { it.moved = false }
-    }
 }

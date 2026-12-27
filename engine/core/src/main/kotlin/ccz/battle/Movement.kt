@@ -49,8 +49,13 @@ class BattleUnit(private val mem: EngineMemory, val slot: Int) {
     val hidden: Boolean get() = mem.u8(base + 0x0C) != 2
     val hp: Long get() = mem.u32(base + 0x10)
     val mp: Long get() = mem.u32(base + 0x14)
-    /** 這回合已經行動（引擎自己記；原版的行動旗標還沒找）。 */
-    var moved: Boolean = false
+    /**
+     * 這回合已經行動：原版單位 +0x0D bit 1（0x02，存檔會帶著；回合提示 0x44AC28 清掉）。
+     * 推測：玩家操作完設的是同一個位元（原版電腦方 0x43AD3B 是；0x44E0D9 玩家路徑沒讀）。
+     */
+    var moved: Boolean
+        get() = mem.u8(base + 0x0D) and 2 != 0
+        set(v) = mem.setU8(base + 0x0D, if (v) mem.u8(base + 0x0D) or 2 else mem.u8(base + 0x0D) and 6.inv())
 
     fun hostileTo(other: BattleUnit) = (side == Side.ENEMY) != (other.side == Side.ENEMY)
 }

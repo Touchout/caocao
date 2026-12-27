@@ -58,7 +58,12 @@ class Cast(private val bf: BattleField) {
             when (val cls = mem.u8(0x4D1570L + s)) {
                 0 -> { mem.setU8(C + 0x400, 0x40); hurt() }
                 3 -> { mem.setU8(C + 0x400, 0x41); hurt() }
-                1 -> { mem.setU8(C + 0x400, 0x40); gap("0x42427B 策略類別 1") }
+                1 -> { mem.setU8(C + 0x400, 0x40); all() }
+                0x0D -> { mem.setU8(C + 0x400, 0x50); restore() }
+                0x0E -> { mem.setU8(C + 0x400, 0x51); restore() }
+                0x17 -> { mem.setU8(C + 0x400, 0x52); self() }
+                0x19 -> { mem.setU8(C + 0x400, 0x57); self() }
+                0x28 -> { mem.setU8(C + 0x400, 0x5B); self() }
                 2 -> { mem.setU8(C + 0x400, 0x42); status(false) }
                 0x20 -> { mem.setU8(C + 0x400, 0x43); status(false) }
                 4 -> { mem.setU8(C + 0x400, 0x46); status(false) }
@@ -160,7 +165,11 @@ class Cast(private val bf: BattleField) {
         mem.setU8(C + 0x0D, t)
         val list = bf.ai.spread(casterUnit(), t, mem.u8(C + 0x4FC), flag)
         for ((k, v) in list.withIndex()) mem.setU8(C + 0x0E + k, v)
-        // 0x444064：保留 0x41D90E 或 0x420A5A 成立的
+        filter()
+    }
+
+    /** 0x444064：清單只保留 0x41D90E 或 0x420A5A 成立的，回傳剩下的個數。 */
+    private fun filter(): Int {
         val s = strategy()
         val kept = ArrayList<Int>()
         var i = 0
@@ -170,6 +179,7 @@ class Cast(private val bf: BattleField) {
             i++
         }
         for (k in 0 until i) mem.setU8(C + 0x0D + k, if (k < kept.size) kept[k] else 0xFF)
+        return kept.size
     }
 
     /** 0x420A5A(策略, 目標)：種類 ≤ 3：目標地形在表 0x420ACC 有 bit（1 << 表 0x46CF2D[種類]）；其他成立。 */
@@ -258,6 +268,115 @@ class Cast(private val bf: BattleField) {
             mem.setU8(C + 0x0C, t)
             val h = strategies.hit(casterUnit(), unit(t), s)
             mem.setU8(C + 0x401 + i, if (h) mem.u8(C + 0x400) else 0)
+            exp(i)
+            i++
+        }
+        apply()
+    }
+
+    /**
+     * 0x4232BF：回復類 → 選目標（模式 3）、收集同方；每個目標傷害 = −0x43C5DF 回復量，效果碼 +0x400，0x44DE9E；套用。
+     */
+    private fun restore() {
+        if (pickTarget() == 0xFF) return
+        gather(1)
+        val s = strategy()
+        var i = 0
+        while (target(i) != 0xFF) {
+            val t = target(i)
+            mem.setU8(C + 0x0C, t)
+            mem.setU32(C + 0x108 + 4L * i, (-healAmount(unit(t), s, casterSlot(), 0)) and M)
+            mem.setU8(C + 0x401 + i, mem.u8(C + 0x400))
+            exp(i)
+            i++
+        }
+        apply()
+    }
+
+    /**
+     * 0x43C5DF(策略, 施放者, 估算)（目標 [t]）：類別 0x0C／0x1C → 補滿 HP；0x0E → 策略 MP 值；0x0D／0x1D →
+     * 施放者精神（0x414CCB(2, 0)）× 腳下適性（0x43F7B8(0x1E)）/ 100，表 0x4D1840 = 0 → /10 + 0x28，否則 /2 + 0x46；
+     * 不是估算時：亂數 0–199 < 目標士氣（0x414CCB(4, 0)）→ + 亂數 0–10。再 0x423FA1（健康狀態 0x10 → 減半）。
+     * 最後不超過上限（0x0E 是 MP，其他 HP）。其他類別 0。
+     */
+    fun healAmount(t: Long, s: Int, caster: Int, estimate: Int): Long {
+        val cls = mem.u8(0x4D1570L + s)
+        val tc = fight.charPtr(t)
+        val ch = fight.charId(tc)
+        var v = 0L
+        var known = true
+        when (cls) {
+            0x0C, 0x1C -> v = (Equipment.maxHp(mem, ch) - mem.u32(t + 0x10)) and M
+            0x0E -> v = strategies.cost(s).toLong()
+            0x0D, 0x1D -> {
+                val cu = unit(caster)
+                val sp = bf.combat.value(cu, 2, 0)
+                val fit = bf.search.moveCost(cu, 0x1E).second.toLong()
+                val x = ((sp * fit) and M) / 0x64
+                v = if (mem.u8(0x4D1840L + s) == 0) (x.toInt() / 10 + 0x28).toLong() and M else (x ushr 1) + 0x46
+                if (estimate == 0) {
+                    val r = bf.combat.value(t, 4, 0)
+                    if (r > bf.rng.below(0xC8)) v = (v + bf.rng.below(0x0B)) and M
+                }
+            }
+            else -> known = false
+        }
+        if (known && Units.health(mem, t, 0x10) != 0) v = v ushr 1
+        if (cls == 0x0E) {
+            val max = Equipment.maxMp(mem, ch)
+            val cur = mem.u32(t + 0x14)
+            if (((v + cur) and M) > max) v = (max - cur) and M
+        } else {
+            val max = Equipment.maxHp(mem, ch)
+            val cur = mem.u32(t + 0x10)
+            if (((v + cur) and M) > max) v = (max - cur) and M
+        }
+        return v
+    }
+
+    /** 0x424374：對自己 → +0x0C = +0x0D = 施放者；有效（0x42044D）→ 效果碼、套用、0x416F0F（經驗、武器經驗、+0x550）。 */
+    private fun self() {
+        val c = casterSlot()
+        mem.setU8(C + 0x0C, c)
+        mem.setU8(C + 0x0D, c)
+        if (!strategies.applicable(strategy(), c, c)) return
+        mem.setU8(C + 0x401, mem.u8(C + 0x400))
+        apply()
+        mem.setU32(C + 0x502, casterExp(0))
+        mem.setU32(C + 0x506, weaponExp())
+        mem.setU8(C + 0x550, 1)
+    }
+
+    /**
+     * 0x42427B：全體 → 地圖上（+0x0C = 2）陣營分類跟施放者不同的單位全部當目標，0x444064 過濾；沒有 → 只記經驗、轉向（不算施放）；
+     * 有 → 每個目標傷害 0x43C01D、效果碼（有傷害 0x40）、0x44DE9E；套用。
+     */
+    private fun all() {
+        val mine = effects.sideCategory(casterUnit())
+        var n = 0
+        for (x in 0 until 0xFA) {
+            val u = unit(x)
+            if (mem.u8(u + 0x0C) == 2 && effects.sideCategory(u) != mine) { mem.setU8(C + 0x0D + n, x); n++ }
+        }
+        n = filter()
+        val s = strategy()
+        if (n == 0) {
+            mem.setU32(C + 0x108, 0)
+            val c = casterSlot()
+            mem.setU8(C + 0x0C, c)
+            mem.setU8(C + 0x0D, c)
+            val e = casterExp(0)
+            if (e > mem.u32(C + 0x502)) mem.setU32(C + 0x502, e)
+            faceCaster()
+            return
+        }
+        var i = 0
+        while (target(i) != 0xFF) {
+            val t = target(i)
+            mem.setU8(C + 0x0C, t)
+            val d = strategies.damage(casterUnit(), unit(t), s, 0)
+            mem.setU32(C + 0x108 + 4L * i, d)
+            mem.setU8(C + 0x401 + i, if (d != 0L) 0x40 else 0)
             exp(i)
             i++
         }
@@ -369,10 +488,7 @@ class Cast(private val bf: BattleField) {
         if (mem.u8(0x501A75L) == 0 && mem.u8(0x505FDCL) == 0 && mem.u8(C + 3) == 1) {
             if (bf.rng.chance(0x19)) Unit                                          // 0x40EAB4：追擊後的畫面效果
         }
-        if (mem.u8(0x501A75L) == 0 && !(cls == 0x1A && kind(s) == 0x19) && mem.u8(0x500E9BL) != 1) {
-            if (cls == 0x1C || cls == 0x1D) mem.setU8(casterUnit() + 0x0F, 2)
-            else bf.setFlip(casterUnit(), bf.faceToward(casterSlot(), target(0)) == 1)   // 0x435829
-        }
+        if (mem.u8(0x501A75L) == 0 && !(cls == 0x1A && kind(s) == 0x19) && mem.u8(0x500E9BL) != 1) faceCaster()
         applyAll()
         mem.setU32(C + 0x550, 1)
     }
@@ -448,6 +564,13 @@ class Cast(private val bf: BattleField) {
             }
             i++
         }
+    }
+
+    /** 0x4218A9：施放者轉向主目標（0x435829，朝東時翻轉）；類別 0x1C／0x1D 面向南（0x406670(2)）。其餘是畫面。 */
+    private fun faceCaster() {
+        val cls = mem.u8(0x4D1570L + strategy())
+        if (cls == 0x1C || cls == 0x1D) mem.setU8(casterUnit() + 0x0F, 2)
+        else bf.setFlip(casterUnit(), bf.faceToward(casterSlot(), target(0)) == 1)
     }
 
     /** 0x42554F：目標清單（第 1 個以後）照 (y, x) 插入排序，+0x401、+0x50A、+0x108 一起換。 */

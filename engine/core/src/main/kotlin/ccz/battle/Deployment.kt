@@ -97,24 +97,53 @@ object Deployment {
     }
 
     /**
-     * 出陣（0x418597，參數 0）：排除名單 20 格都有值時先放曹操（0 號）；強制名單裡已經是我軍的依序放入。
-     * 上限 = max(上限, 人數 + 1)；剛好等於時不開畫面，否則開選擇畫面（玩家輸入 [sortie]）。結果寫進出戰名單。
+     * 出陣畫面的內容（0x418597 傳給選擇畫面 0x45E6B3 的東西）。
+     * [forced]：強制出場（固定佔前幾格，不能取消）；[candidates]：可以選的（照武將編號）；[max]：格數（含強制）。
+     * [needsChoice] = false 時原版不開畫面，出戰名單就是 [forced]。
      */
-    fun sortieScreen(mem: EngineMemory, sortie: List<Int>, button: Boolean = false) {
-        val list = ArrayList<Int>()
-        if ((0 until 20).takeWhile { mem.u16(EXCLUDED + 2L * it) != 0 }.size == 20) list += 0
+    data class Sortie(val forced: List<Int>, val candidates: List<Int>, val max: Int, val needsChoice: Boolean, val button: Boolean) {
+        /** 玩家能再選幾個。 */
+        val free: Int get() = if (needsChoice) minOf(max, forced.size + candidates.size) - forced.size else 0
+    }
+
+    /**
+     * 0x418597(來源) 開畫面前的部分。來源 1（營帳出陣按鈕，[button]）：上限 = max([0x4B09DB], 強制人數)；
+     * 來源 0（0x4A）：多算 1 個，0x4A 之前上限設成 1，所以永遠不開畫面。結果會寫回 [0x4B09DB]。
+     * 排除名單沒有 0（曹操）時曹操強制出場；強制名單裡已經是我軍的依序放入（重複的不去掉）。
+     */
+    fun sortiePlan(mem: EngineMemory, button: Boolean): Sortie {
+        val forced = ArrayList<Int>()
+        if ((0 until 20).none { mem.u16(EXCLUDED + 2L * it) == 0 }) forced += 0
         for (i in 0 until 20) {
             val c = mem.u16(FORCED + 2L * i)
-            if (c != 0 && c != 0xFFFF && inArmy(mem, c)) list += c
+            if (c != 0 && c != 0xFFFF && inArmy(mem, c)) forced += c
         }
-        // 參數 1（營帳的出陣按鈕）時不多留一個空位
-        val want = if (button) list.size else list.size + 1
-        if (mem.u8(SORTIE_MAX) < want) mem.setU8(SORTIE_MAX, want and 0xff)
-        val chosen = if (mem.u8(SORTIE_MAX) == want) list else sortie
-        chosen.forEachIndexed { i, c -> mem.setU16(ROSTER + 2L * i, c.toLong()) }
-        mem.setU16(ROSTER + 2L * chosen.size, 0xFFFF)
-        if (!button && mem.u32(EXCLUDED_POS) == 0L) resetSortieLists(mem)
+        val count = if (button) forced.size else forced.size + 1
+        if (mem.u8(SORTIE_MAX) < count) mem.setU8(SORTIE_MAX, count and 0xff)
+        val max = mem.u8(SORTIE_MAX)
+        val needs = max != count
+        val candidates = if (needs && button) {
+            val excluded = (0 until 20).map { mem.u16(EXCLUDED + 2L * it) }.toHashSet()
+            (0 until 0x400).filter { inArmy(mem, it) && it !in forced && it !in excluded }
+        } else emptyList()
+        return Sortie(forced, candidates, max, needs, button)
     }
+
+    /**
+     * 選好了（[chosen] 是從 [Sortie.candidates] 選的，超過名額的忽略）：寫出戰名單 0x48B350（0xFFFF 結尾）；
+     * 來源 0 且排除名單寫入位置是 0 時清掉兩份名單（0x418717）。
+     */
+    fun sortieCommit(mem: EngineMemory, plan: Sortie, chosen: List<Int>) {
+        val picked = chosen.filter { it in plan.candidates }.distinct().take(plan.free)
+        val list = plan.forced + picked
+        list.forEachIndexed { i, c -> mem.setU16(ROSTER + 2L * i, c.toLong()) }
+        mem.setU16(ROSTER + 2L * list.size, 0xFFFF)
+        if (!plan.button && mem.u32(EXCLUDED_POS) == 0L) resetSortieLists(mem)
+    }
+
+    /** 0x4A 的出陣（原版不開畫面）。 */
+    fun sortieScreen(mem: EngineMemory, sortie: List<Int>, button: Boolean = false) =
+        sortieCommit(mem, sortiePlan(mem, button), sortie)
 
     /** 0x4B 我军出场设定（0x415E33）：(格, x, y, 方向, 隱藏)。 */
     fun placePlayer(mem: EngineMemory, slot: Int, x: Int, y: Int, direction: Int, hidden0: Int) {

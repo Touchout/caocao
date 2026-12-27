@@ -248,13 +248,17 @@ class StorySession(
     }
 
     /**
-     * 玩家按出陣按鈕（0x4196F8 → 0x418597(1)）：[chosen] = 出陣選擇畫面選的武將（人數上限、強制出場照原版處理），
-     * 寫出戰名單，[0x4AE4C0] = 1 讓 0x07 出战测试 成立。
+     * 玩家按了營帳的出陣按鈕（0x4196F8 → 0x418597(1)）：回傳出陣畫面要顯示的內容（不能按時回傳 null）。
+     * 不用選（[Deployment.Sortie.needsChoice] = false）時也要呼叫 [pressSortie]（傳空名單）確定。
      */
+    fun sortiePlan(): Deployment.Sortie? =
+        if (CampButton.SORTIE in city.camp) Deployment.sortiePlan(mem, button = true) else null
+
+    /** 出陣畫面按確定：[chosen] = 從 candidates 選的武將。寫出戰名單，[0x4AE4C0] = 1 讓 0x07 出战测试 成立。 */
     fun pressSortie(chosen: List<Int>) {
-        if (CampButton.SORTIE !in city.camp) return
-        sortie = chosen
-        Deployment.sortieScreen(mem, chosen, button = true)
+        val plan = sortiePlan() ?: return
+        Deployment.sortieCommit(mem, plan, chosen)
+        sortie = Deployment.roster(mem)
         mem.setU32(ScriptVM.SORTIE_PRESSED, 1)
         // 0x419808：選好後收起按鈕、[0x4B0780] = 0
         city.campShown = false

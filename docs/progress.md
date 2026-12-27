@@ -93,7 +93,8 @@
      0x28 不再開出陣、點人受 [0x4B0780] 限制且場上所有人可點。`CityVectorTest` 2064 筆一致（`docs/script.md`「引擎實作」）。
      R_001 scene 7 的營帳按鈕要先跟許子將、夏侯惇（兩次）說話才開（原版劇本的條件，先前引擎靠 0x28 開是錯的）。
      App UI 還沒做。
-3. [ ] 正式出陣畫面（原版 0x45E6B3 的規則：人數上限、強制出場）。
+3. [~] 正式出陣畫面：規則（0x418597）移植完成（`Deployment.sortiePlan/sortieCommit`，`SortieTest` 600 筆一致）。
+   發現 0x4A（來源 0）永遠不開畫面，只有營帳出陣按鈕能選人。App 的畫面還沒做。
 4. [x] 存檔格式與引擎讀寫 `save/SaveFile.kt`（`docs/formats.md`「SV.E5S」）：跟原版存／讀逐 byte 一致，216 個真實存檔讀寫 0 差異。
    未接：StorySession／App 要在存檔前寫 VM 欄位、讀檔後按計數載劇本；引擎自己的狀態跟原版仍有差（指南緩衝、人物物件表 0x49CF68、VM scene）。
 5. [ ] App：開新遊戲一路玩、存讀檔；出 v0.7.0 APK。

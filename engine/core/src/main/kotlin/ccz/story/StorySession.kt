@@ -21,6 +21,7 @@ import ccz.script.Instr
 import ccz.script.ScriptEvent
 import ccz.script.ScriptHost
 import ccz.script.ScriptVM
+import ccz.script.Walk
 import ccz.text.Zh
 
 /** 劇情串接的事件。 */
@@ -32,10 +33,12 @@ sealed interface StoryEvent {
     data class Show(val event: ScriptEvent) : StoryEvent
 
     /**
-     * 城內：沒有成立的事件，等玩家（原版主迴圈反覆 0x4180C1）。[clickable] = 這個 scene 的 0x2D 武将点击测试 列出的武將
-     * （呼叫 [StorySession.click]）；[canSortie] = 0x28／0x06 打開了營帳的出陣按鈕（呼叫 [StorySession.pressSortie]）。
+     * 城內：沒有成立的事件，等玩家（原版主迴圈反覆 0x4180C1）。[clickable] = 場上所有人物（[0x4B0780] = 0 時是空的；
+     * 呼叫 [StorySession.click]，沒有對應事件的就沒反應）；[camp] = 能按的營帳按鈕（出陣：[StorySession.pressSortie]）。
      */
-    data class CityIdle(val clickable: List<Int>, val canSortie: Boolean) : StoryEvent
+    data class CityIdle(val clickable: List<Int>, val camp: Set<CampButton>) : StoryEvent {
+        val canSortie: Boolean get() = CampButton.SORTIE in camp
+    }
 
     /** 戰敗（0x0E 或回合用完；原版 0x42C09E「再玩一次嗎？」）。 */
     data object GameOver : StoryEvent
@@ -62,6 +65,8 @@ class StorySession(
     /** 目前的劇本 VM（城內或戰場）。 */
     lateinit var vm: ScriptVM
         private set
+    /** 城內場景（背景、人物、按鈕）。 */
+    val city = CityState(mem)
     val counter: Int get() = mem.u16(ScriptVM.STAGE)
 
     /** 認得但還沒移植的原版行為（所有劇本累計）。 */
@@ -75,7 +80,10 @@ class StorySession(
     /** 玩家點的武將（原版 VM 結果欄位 1）。 */
     private var clicked: Int? = null
     private var clickUsed = false
-    private var sortieButton = false
+    /** 點人物後要轉回原朝向的人（0x478CDC）。 */
+    private var turned: Pair<Int, Int>? = null
+    private val walks = ArrayList<Walk>()
+    private val cityEvents = ArrayList<ScriptEvent>()
     private var sortie: List<Int> = emptyList()
     private var script = ByteArray(0)
     /** 沒有玩家輸入時連續選了幾次事件（條件一直成立的 section 原版會一直重跑，這裡最多 section 數次）。 */
@@ -103,7 +111,7 @@ class StorySession(
         while (true) {
             when (state) {
                 State.LOAD -> return load()
-                State.CITY -> return city() ?: continue
+                State.CITY -> return cityStep() ?: continue
                 State.BATTLE -> {
                     val b = battle!!
                     val e = b.next()
@@ -140,8 +148,10 @@ class StorySession(
         clickUsed = false
         autoRuns = 0
         autoScene = -1
-        sortieButton = false
+        turned = null
+        walks.clear()
         if (battleStage) {
+            city.resetCamp()
             val roster = Deployment.roster(mem).ifEmpty { sortie }.ifEmpty { listOf(0) }
             val b = BattleSession(files, data, tables, n, mem, sortie = roster)
             battle = b
@@ -171,11 +181,17 @@ class StorySession(
         state = State.LOAD
     }
 
+    private fun turnBack() {
+        turned?.let { (who, dir) -> city.restoreDir(who, dir) }
+        turned = null
+    }
+
     /** 城內的主迴圈（0x42C228 → 0x4180C1）。回傳 null = 狀態改了，再跑一次。 */
-    private fun city(): StoryEvent? {
+    private fun cityStep(): StoryEvent? {
         while (true) {
             vm.next()?.let { return StoryEvent.Show(it) }
             if (vm.scriptEnded) { scriptDone(); return null }
+            turnBack()
             val sections = vm.sections(vm.scene).size
             if (vm.scene != autoScene) { autoScene = vm.scene; autoRuns = 0 }
             // 點擊只用一次：選到的事件跑完就清掉（推測；原版什麼時候清結果欄位還沒讀）
@@ -185,8 +201,10 @@ class StorySession(
             if (sel == null) {
                 clicked = null
                 autoRuns = 0
-                val idle = StoryEvent.CityIdle(clickTargets(vm.scene), sortieButton)
-                if (idle.clickable.isEmpty() && !idle.canSortie) gap("城內沒有可以做的事（自由走動 0x40DFBA 未移植？）")
+                city.settle()
+                val clickable = if (city.menuEnabled) city.actors.map { it.who } else emptyList()
+                val idle = StoryEvent.CityIdle(clickable, city.camp)
+                if (idle.clickable.isEmpty() && idle.camp.isEmpty()) gap("城內沒有可以做的事")
                 return idle
             }
             autoRuns++
@@ -215,22 +233,15 @@ class StorySession(
         return null
     }
 
-    /** 這個 scene 各 section 開頭的 0x2D 條件列出的武將。 */
-    private fun clickTargets(scene: Int): List<Int> = vm.sections(scene).mapNotNull { r ->
-        var p = r.first
-        var who: Int? = null
-        while (p <= r.last && vm.u16(p) != 0 && vm.u16(p) != 1) {
-            val (ins, after) = Eex.decode(script, p)
-            if (ins.op == 0x2D) who = ins.params[0].value
-            p = after
-        }
-        who
-    }.distinct()
-
     fun answer(value: Int) = vm.answer(value)
 
-    /** 玩家點了城內的人物（[StoryEvent.CityIdle] 之後）。 */
+    /**
+     * 玩家點了城內的人物（[StoryEvent.CityIdle] 之後）。[0x4B0780] = 0 時不接受（原版 0x42990B）。
+     * 主角與被點的人面向彼此，事件選到、跑到第一個暫停點後轉回原朝向。
+     */
     fun click(character: Int) {
+        if (!city.menuEnabled || city.actor(character) == null) return
+        city.faceEachOther(character)?.let { turned = character to it }
         clicked = character
         clickUsed = false
         autoRuns = 0
@@ -241,10 +252,13 @@ class StorySession(
      * 寫出戰名單，[0x4AE4C0] = 1 讓 0x07 出战测试 成立。
      */
     fun pressSortie(chosen: List<Int>) {
-        if (!sortieButton) return
+        if (CampButton.SORTIE !in city.camp) return
         sortie = chosen
         Deployment.sortieScreen(mem, chosen, button = true)
         mem.setU32(ScriptVM.SORTIE_PRESSED, 1)
+        // 0x419808：選好後收起按鈕、[0x4B0780] = 0
+        city.campShown = false
+        mem.setU8(CityState.MENU, 0)
         autoRuns = 0
     }
 
@@ -279,9 +293,12 @@ class StorySession(
     override fun exec(ins: Instr, vm: ScriptVM): Boolean {
         val p = ins.params.map { it.value }
         when (ins.op) {
-            // 0x27 背景显示（0x413D13 → 0x428346）：寫遊戲狀態。城內模式 0–2；畫面之後做
-            0x27 -> ins.param(0x2D)?.value?.let {
-                if (it == 3) vm.gaps.merge("R 劇本裡的 0x27 模式 3", 1, Int::plus) else mem.setU8(Effects.GAME_MODE, it)
+            // 0x27 背景显示（0x413D13 → 0x428346）：(模式, p1, p2, p3, p4) → [0x4AC63C] 模式、[0x4AC63D] 圖號
+            0x27 -> if (p[0] == 3) vm.gaps.merge("R 劇本裡的 0x27 模式 3", 1, Int::plus) else {
+                mem.setU8(Effects.GAME_MODE, p[0])
+                mem.setU8(Effects.GAME_MODE + 1, background(p) and 0xff)
+                city.blackout = false // 推測：換背景就不再是黑幕
+                cityEvents += ScriptEvent.Background
             }
             0x3B -> Join.join(mem, rawCharacters, p[0], p[1], p[2]) { vm.gaps.merge(it, 1, Int::plus) }
             0x35 -> mem.setU16(Attributes.FACES + 0x800 + 2L * p[0], p[1].toLong() and 0xffff) // 0x411F2D：R 形象表
@@ -301,32 +318,91 @@ class StorySession(
             // 0x06 我军出场限制（0x415B4F）：(旗標, 上限, 強制 × 5, 排除 × 5)
             0x06 -> {
                 Deployment.appendLists(mem, p.subList(2, 7), p.subList(7, 12))
-                sortieButton = p[0] != 0
-                if (sortieButton) {
+                city.campCreated = p[0] != 0
+                city.campShown = p[0] != 0
+                if (p[0] != 0) {
                     mem.setU8(Deployment.SORTIE_MAX, (if (p[1] == 0) 1 else p[1]) and 0xff)
-                    mem.setU8(0x501FFFL, 1)
+                    mem.setU8(CityState.CAMP_ALLOWED, 1)
                 } else {
                     mem.setU8(Deployment.SORTIE_MAX, 1)
                     Deployment.resetSortieLists(mem)
                 }
             }
-            // 0x08 菜单处理（0x41196C）
-            0x08 -> mem.setU8(0x4B0780L, p[0] and 0xff)
+            // 0x08 菜单处理（0x41431D → 0x41196C，≠ 0 時 0x411991 把按鈕叫出來）
+            0x08 -> {
+                mem.setU8(CityState.MENU, p[0] and 0xff)
+                if (p[0] != 0 && city.campCreated && mem.u8(CityState.CAMP_ALLOWED) != 0) city.campShown = true
+            }
             0x52 -> if (p[0] < 0x400) {
                 mem.setU8(Characters.addr(mem, p[0]) + 0x2B, p[1] and 0xff)
                 Equipment.checkAfterClassChange(mem, p[0])
                 if (mem.u8(EngineMemory.INT_VARS + 4L * 4081) != 0) Stats.recompute(mem, p[0], rawCharacters)
             }
-            // 0x28 自由R启动指令（0x406FD9）：≠ 0 顯示營帳按鈕（含出陣，推測）、開始自由走動；0 收起。走動本身（0x40DFBA）沒移植
-            0x28 -> {
-                sortieButton = p[0] != 0
-                if (p[0] != 0) vm.gaps.merge("0x28 自由走動（0x40DFBA）", 1, Int::plus)
+            // 0x28 自由R启动指令（0x406FD9）：≠ 0 → [0x501FFF] = 0、0x419959(1) 只建立不顯示（之後 08 1 也不顯示）；
+            // 0 → 0x429CAB 收起。自由走動（主控武將點地板）6.6 用不到
+            0x28 -> if (p[0] != 0) {
+                mem.setU8(CityState.CAMP_ALLOWED, 0)
+                city.campCreated = true
+            } else city.campShown = false
+            // 0x30 武将出现（武將, x, y, 朝向, 動作）
+            0x30 -> { city.appear(p[0], p[1], p[2], p[3], p[4] and 0xffff); cityEvents += ScriptEvent.ActorsChanged }
+            // 0x31 武将消失（模式, 武將, …）：城內只看武將
+            0x31 -> { city.disappear(p[1]); cityEvents += ScriptEvent.ActorsChanged }
+            // 0x33 武将转向（武將, 動作, 朝向）、0x34 武将动作（武將, 動作）
+            0x33 -> { city.pose(p[0], p[1], p[2]); cityEvents += ScriptEvent.ActorsChanged }
+            0x34 -> { city.pose(p[0], p[1], 0xFFFF); cityEvents += ScriptEvent.ActorsChanged }
+            0x2F -> { city.clear(); cityEvents += ScriptEvent.ActorsChanged }
+            // 0x32 武将移动（模式, 武將, n, x, y, 朝向）：下一條也是 0x32 就不停（一起走），並照 0x413464 把 [0x4B0780] 清 0
+            0x32 -> {
+                val who = p[1] and 0xFFF
+                city.walkTo(who, p[3], p[4], p[5])?.let { (x, y) ->
+                    walks += Walk(who, x, y, p[3], p[4], city.actor(who)!!.dir)
+                }
+                if (vm.peekOp() == 0x32) mem.setU8(CityState.MENU, 0)
+                else if (walks.isNotEmpty()) {
+                    turnBack()
+                    cityEvents += ScriptEvent.ActorsWalk(walks.toList())
+                    walks.clear()
+                }
             }
-            // 只影響畫面、聲音
-            0x09, 0x1C, 0x1D, 0x1E, 0x22, 0x23, 0x29, 0x2A, 0x2B, 0x2C, 0x2F, 0x30, 0x31, 0x32, 0x33, 0x34 -> {}
+            // 0x1D 调色板（0x413EC7）：畫面轉黑；模式 2 時同時清掉人物
+            0x1D -> {
+                if (mem.u8(Effects.GAME_MODE) == 2) city.clear()
+                city.blackout = true
+                cityEvents += ScriptEvent.Blackout
+            }
+            0x1C -> { city.blackout = false; cityEvents += ScriptEvent.Refresh }
+            0x1E -> { turnBack(); cityEvents += ScriptEvent.Yield }
+            0x09 -> cityEvents += ScriptEvent.Delay(p[0] * 100)
+            0x23 -> cityEvents += ScriptEvent.Sound(p[0], p[1])
+            0x29, 0x2A -> {
+                city.mapHeads[p[0]] = p[1] to p[2]
+                cityEvents += ScriptEvent.MapHead(p[0], p[1], p[2], true)
+            }
+            0x2B -> { city.mapHeads.remove(p[0]); cityEvents += ScriptEvent.MapHead(p[0], 0, 0, false) }
+            0x2C -> cityEvents += ScriptEvent.MapText(ins.params[0].text!!, p[1], p[2], p[3])
+            // 0x22 動畫（R 劇本只出現 1 次，沒讀）
+            0x22 -> vm.gaps.merge("0x22 动画（0x42C3C7）", 1, Int::plus)
             else -> return false
         }
         return true
+    }
+
+    override fun drainEvents(): List<ScriptEvent> = cityEvents.toList().also { cityEvents.clear() }
+
+    /** 0x413D13 模式 0–2 的圖號。 */
+    private fun background(p: List<Int>): Int {
+        val (p1, p2, p3) = Triple(p[1] and 0xffff, p[2], p[3] and 0xffff)
+        return when (p[0]) {
+            0 -> if (p1 == 0xFFFF) 0 else p1
+            1 -> when {
+                p2 == 0 -> 0x72
+                p1 != 0xFFFF -> p1
+                p3 == 0xFFFF -> 0x72
+                else -> p3 + 0x28
+            }
+            else -> if (p3 == 0xFFFF) 0 else p3
+        }
     }
 
     override fun characterByName(name: String): Int? = nameIndex[name] ?: nameIndex[Zh.toTraditional(name)]

@@ -86,9 +86,13 @@
    - [x] 2b 資料指令：0x72 MOD 函式庫（18 個函式，`data/ModLibrary.kt`）、0x3D／0x59／0x3A／0x39／0x78 升級／戰場 0x3B、
      0x0A 的表清理、開新遊戲清倉庫（0x42BAF8）。`DataOpTest` 1917 筆一致；`StoryTest` R_000→…→S_072 七個載入點逐 byte 一致。
      剩：0x72 函式 12／34（畫面）。`story_trace` 原本沒跑 `init_vm` 會讓勝敗判定寫到同一格（已修）。
-   - [ ] 2c 城內畫面相關：自由走動 0x40DFBA、點擊結果何時清、0x44EBE8 的單位處理。
+   - [~] 2c 城內畫面相關：自由走動 0x40DFBA、點擊結果何時清、0x44EBE8 的單位處理。
      - [x] 2b/2c 研究（城內宿主）：背景／人物圖／投影、互動與營帳按鈕、R_001→R_072 的原因，見 `docs/script.md`「城內場景（v0.7）」
        （含 `ScriptEvent`／`StorySession` 設計建議；0x28 不開出陣按鈕）。未查：尋路避障、走路速度值、0x44EBE8。UI 與引擎未實作。
+   - [x] **引擎核心（2026-12-27）**：`story/CityState`（物件表 0x49CF68，同存檔）＋城內 `ScriptEvent`、0x2F–0x34／0x27／0x1D 更新狀態、
+     0x28 不再開出陣、點人受 [0x4B0780] 限制且場上所有人可點。`CityVectorTest` 2064 筆一致（`docs/script.md`「引擎實作」）。
+     R_001 scene 7 的營帳按鈕要先跟許子將、夏侯惇（兩次）說話才開（原版劇本的條件，先前引擎靠 0x28 開是錯的）。
+     App UI 還沒做。
 3. [ ] 正式出陣畫面（原版 0x45E6B3 的規則：人數上限、強制出場）。
 4. [x] 存檔格式與引擎讀寫 `save/SaveFile.kt`（`docs/formats.md`「SV.E5S」）：跟原版存／讀逐 byte 一致，216 個真實存檔讀寫 0 差異。
    未接：StorySession／App 要在存檔前寫 VM 欄位、讀檔後按計數載劇本；引擎自己的狀態跟原版仍有差（指南緩衝、人物物件表 0x49CF68、VM scene）。

@@ -5,6 +5,7 @@ import ccz.data.GameData
 import ccz.io.GameFiles
 import ccz.script.ScriptEvent
 import ccz.story.StoryEvent
+import ccz.story.CampButton
 import ccz.story.StorySession
 import org.json.JSONObject
 import java.io.File
@@ -124,9 +125,49 @@ class StoryTest {
         assertEquals(145, s.counter)
     }
 
+    /** 開頭到第一戰（R_000 → R_001 → R_150）的城內事件：背景、人物出現／走路／轉向，狀態跟事件一致。 */
+    @Test
+    fun cityEventSequence() {
+        val f = files ?: return
+        val s = StorySession(f, GameData(f), ClassTables(f))
+        val answers = ArrayDeque(answers)
+        val kinds = LinkedHashMap<String, Int>()
+        var walks = 0
+        var loads = 0
+        var steps = 0
+        while (++steps < 100_000) {
+            val e = s.next() ?: break
+            if (e is StoryEvent.Script) { loads++; if (e.name == "S_000") break else continue }
+            if (e is StoryEvent.CityIdle) fail("到 S_000 之前不該停下來等玩家：$e")
+            if (e !is StoryEvent.Show) continue
+            val ev = e.event
+            kinds.merge(ev.javaClass.simpleName, 1, Int::plus)
+            when (ev) {
+                is ScriptEvent.Choice -> {
+                    val no = ev.options.indexOfFirst { "不用" in it }
+                    s.answer(answers.removeFirstOrNull() ?: if (no >= 0) no + 1 else 1)
+                }
+                is ScriptEvent.YesNo -> s.answer(answers.removeFirstOrNull() ?: 1)
+                is ScriptEvent.ActorsWalk -> {
+                    walks += ev.walks.size
+                    for (w in ev.walks) {
+                        val a = s.city.actor(w.character)!!
+                        assertEquals(w.toX to w.toY, a.x to a.y)
+                        assertEquals(w.dir, a.dir)
+                    }
+                }
+                ScriptEvent.Background -> assertTrue(s.city.background.mmap >= 0)
+                else -> {}
+            }
+        }
+        println("城內事件：$kinds，走路 $walks 人次")
+        assertTrue(listOf("Background", "ActorsChanged", "ActorsWalk", "Dialogue").all { it in kinds }, "$kinds")
+        assertTrue(walks > 0)
+    }
+
     /**
-     * 城內自由走動：R_001 scene 7（直接設關卡計數 2、旗標 500／1831／1832／1838 跳過前面的 scene）→ 等待 → 點夏侯惇 →
-     * 按出陣 → 「提早出發」→ 計數 3 = S_001。點擊、出陣是引擎的輸入介面（0x40DFBA 還沒移植，沒有跟原版比對）。
+     * 城內：R_001 scene 7（直接設關卡計數 2、旗標 500／1831／1832／1838 跳過前面的 scene）→ 等待 → 點夏侯惇 →
+     * 按出陣 → 「提早出發」→ 計數 3 = S_001。點擊、出陣是引擎的輸入介面。
      */
     @Test
     fun cityClickAndSortie() {
@@ -138,11 +179,27 @@ class StoryTest {
         assertEquals("R_001", (run.next() as StoryEvent.Script).name)
         var idle = run.next() as StoryEvent.CityIdle
         assertEquals(7, s.vm.scene)
-        assertTrue(idle.canSortie && 1 in idle.clickable, "$idle")
+        assertTrue(!idle.canSortie && 1 in idle.clickable, "$idle")
+        // 營帳按鈕要先跟許子將（section 5 選難度，設旗標 20）、再跟夏侯惇（section 1：0x28 0 → 0x06 上限 7 → 0x08 1）說話
+        s.click(157)
+        idle = run.next() as StoryEvent.CityIdle
+        // 場上所有人都能點（原版不看有沒有對應事件），背景是城內（Mmap + Pmap）
+        assertEquals(s.city.actors.map { it.who }, idle.clickable)
+        assertTrue(s.city.background.pmap >= 0 && s.city.background.mmap == s.city.background.pmap + 40, "${s.city.background}")
+        val dir = s.city.actor(1)!!.dir
         val before = run.dialogues
         s.click(1)
         idle = run.next() as StoryEvent.CityIdle
         assertTrue(run.dialogues > before, "點夏侯惇沒有對話")
+        assertEquals(dir, s.city.actor(1)!!.dir, "事件跑完要轉回原朝向")
+        // 第一次只設旗標 20，再說一次才問出陣、開營帳
+        s.click(1)
+        idle = run.next() as StoryEvent.CityIdle
+        assertTrue(idle.canSortie && CampButton.SELL in idle.camp, "$idle")
+        // 沒有對應事件的點擊沒有反應
+        val quiet = s.city.actors.map { it.who }.first { it !in listOf(1, 0) }
+        s.click(quiet)
+        idle = run.next() as StoryEvent.CityIdle
         s.pressSortie(listOf(0))
         assertEquals("S_001", (run.next() as StoryEvent.Script).name)
         assertEquals(3, s.counter)

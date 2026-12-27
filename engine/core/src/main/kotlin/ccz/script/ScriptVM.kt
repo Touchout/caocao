@@ -38,7 +38,45 @@ sealed interface ScriptEvent {
 
     /** 戰鬥結束：result 是戰場物件 +1（2 = 0x49 战斗结束，通常是勝利；3 = 失敗或回合用完）。 */
     data class BattleEnd(val result: Int) : ScriptEvent
+
+    // ---- 城內場景（狀態在 StorySession.city，事件只說明變化與等待）----
+
+    /** 0x27 背景显示（模式 0–2）：背景換了（city.background）。 */
+    data object Background : ScriptEvent
+
+    /** 0x1C 绘图：畫面重畫，模式 0／1 用轉場效果（樣式未查）。 */
+    data object Refresh : ScriptEvent
+
+    /** 0x1D 调色板：畫面轉黑（模式 2 時人物已清掉）。 */
+    data object Blackout : ScriptEvent
+
+    /** 0x30／0x31／0x33／0x34／0x2F：人物變了，重畫即可（不用等）。 */
+    data object ActorsChanged : ScriptEvent
+
+    /** 0x32 一起走（連續的合併成一個）：UI 播完走路動畫才呼叫 next()。終點狀態已經更新。 */
+    data class ActorsWalk(val walks: List<Walk>) : ScriptEvent
+
+    /** 0x1E 武将重绘：讓出一個畫面。 */
+    data object Yield : ScriptEvent
+
+    /** 0x09 延时。 */
+    data class Delay(val ms: Int) : ScriptEvent
+
+    /** 0x29／0x2A／0x2B：大地圖頭像出現／移動／移除（x、y 是背景像素；移除時為 0）。 */
+    data class MapHead(val character: Int, val x: Int, val y: Int, val visible: Boolean) : ScriptEvent
+
+    /** 0x2C 地图文字显示。 */
+    data class MapText(val text: String, val x: Int, val y: Int, val style: Int) : ScriptEvent
+
+    /** 0x24：播第 [track] 軌（原版音軌 = 值 + 2）；null = 停。 */
+    data class Music(val track: Int?) : ScriptEvent
+
+    /** 0x23 音效。 */
+    data class Sound(val id: Int, val arg: Int) : ScriptEvent
 }
+
+/** 一個人物的走路（起點 → 終點，到了轉成 [dir]）。 */
+data class Walk(val character: Int, val fromX: Int, val fromY: Int, val toX: Int, val toY: Int, val dir: Int)
 
 /** 一個單位在這次攻擊裡的變化：HP／MP 前後、是否撤退（HP 0 → 0x40502B 從地圖移除）。 */
 data class CombatHit(val character: Int, val x: Int, val y: Int, val hpBefore: Long, val hpAfter: Long,
@@ -127,6 +165,23 @@ class ScriptVM(private val data: ByteArray, val mem: EngineMemory, private val h
 
     /** 認得但還沒移植的原版行為（說明 → 次數），除錯用。 */
     val gaps = HashMap<String, Int>()
+
+    /** 下一個要執行的 opcode（原版 0x40FC16(0) 偷看串流；0x32 用它決定要不要等走完）。 */
+    fun peekOp(): Int = if (pc + 1 < data.size) u16(pc) else 0
+
+    /** 存檔／讀檔用：目前的 scene 寫進原版 VM 物件 +4（0x40FFEA 存 5 個 word，見 SaveFile.VM_WORDS）。 */
+    fun saveState() = mem.setU32(VM_SCENE, scene.toLong())
+
+    /** 讀檔後（0x41888D）：從 VM+4 接著跑；區塊狀態原版沒有存，停在事件之間。 */
+    fun restoreState() {
+        scene = mem.u32(VM_SCENE).toInt()
+        frames.clear()
+        sectionsLeft.clear()
+        pending.clear()
+        answer = null
+        finished = true
+        scriptEnded = scene >= sceneCount
+    }
 
     /** 劇本檔內容（0x72 的字串參數原版直接在上面解析）。 */
     val script: ByteArray get() = data
@@ -443,6 +498,7 @@ class ScriptVM(private val data: ByteArray, val mem: EngineMemory, private val h
             0x24 -> {
                 val v = p[0].value and 0xffff
                 if (v == 0xFF) mem.setU8(BGM, 0xFF) else if (v + 2 < 0xFF) mem.setU8(BGM, v + 2)
+                if (mem.u8(MODE) != 3) pending += ScriptEvent.Music(if (v == 0xFF) null else v + 2)
             }
             0x0B -> mem.setFlag(p[0].value, p[1].value != 0)
             0x77 -> VarOps.assign(mem, p[0].value, p[1].value.toLong() and MASK, p[2].value, p[3].value, p[4].value.toLong() and MASK)
@@ -501,7 +557,10 @@ class ScriptVM(private val data: ByteArray, val mem: EngineMemory, private val h
         private const val MASK = 0xFFFFFFFFL
 
         /** 關卡計數 word：偶 2n → R_n、奇 2n+1 → S_n（0x417EEA）。 */
+        /** 劇本 VM 物件 +4（目前的 scene）。 */
+        const val VM_SCENE = 0x492F94L
         const val BGM = 0x4B0774L
+        private const val MODE = 0x4AC63CL
         const val STAGE = 0x4B0776L
         /** 出陣按鈕按過了（0x4197E4 設 1，0x07 讀）。 */
         const val SORTIE_PRESSED = 0x4AE4C0L

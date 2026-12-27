@@ -18,7 +18,7 @@ import trace_original as t  # noqa: E402
 from gen_ai_vectors import randomize, ROLL_STATE  # noqa: E402
 from gen_range_vectors import call  # noqa: E402
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE  # noqa: E402
-from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EIP, UC_X86_REG_ESP  # noqa: E402
+from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EBP, UC_X86_REG_EIP, UC_X86_REG_ESP  # noqa: E402
 
 CAST = 0x41C0E8
 STRATEGY_LIST = 0x442A26
@@ -156,7 +156,20 @@ def main(argv):
             for addr, pops, name in STUBS:
                 stub(addr, pops, name)
             hooks.append(mu.hook_add(UC_HOOK_MEM_WRITE, on_write))
+            dbg = None
+            if os.environ.get("DEBUG") == f"{stage}:{g}":
+                def seedw(mu, acc, addr, size, value, user):
+                    ebp = mu.reg_read(UC_X86_REG_EBP); chain = []
+                    for _ in range(8):
+                        try:
+                            nebp, ret = struct.unpack('<II', mu.mem_read(ebp, 8)); chain.append(hex(ret)); ebp = nebp
+                        except Exception:
+                            break
+                    print('亂數 eip %x' % mu.reg_read(UC_X86_REG_EIP), chain, file=sys.stderr)
+                dbg = mu.hook_add(UC_HOOK_MEM_WRITE, seedw, begin=SEED, end=SEED)
             r = call(mu, CAST, t.UNITS + a * 0x30, strat, count=500_000_000)
+            if dbg is not None:
+                mu.hook_del(dbg)
             for hk in hooks:
                 mu.hook_del(hk)
             after = {a_: bytes(mu.mem_read(a_, n)) for a_, n in REGIONS}

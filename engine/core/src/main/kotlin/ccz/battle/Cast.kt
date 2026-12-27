@@ -363,6 +363,16 @@ class Cast(private val bf: BattleField) {
 
     /** 0x4251BD：0x421496（畫面；[0x505FDC] = 0 而且 +3 = 1 時擲 0x19 機率，+3 恆為 0）、0x42269C 套用、+0x550 = 1。 */
     private fun apply() {
+        // 0x421496 → 0x4218A9（類別 0x1A 而且種類 0x19、或 [0x500E9B] = 1 時不做）：施放者轉向主目標（類別 0x1C／0x1D 面向南）
+        val s = strategy()
+        val cls = mem.u8(0x4D1570L + s)
+        if (mem.u8(0x501A75L) == 0 && mem.u8(0x505FDCL) == 0 && mem.u8(C + 3) == 1) {
+            if (bf.rng.chance(0x19)) Unit                                          // 0x40EAB4：追擊後的畫面效果
+        }
+        if (mem.u8(0x501A75L) == 0 && !(cls == 0x1A && kind(s) == 0x19) && mem.u8(0x500E9BL) != 1) {
+            if (cls == 0x1C || cls == 0x1D) mem.setU8(casterUnit() + 0x0F, 2)
+            else bf.setFlip(casterUnit(), bf.faceToward(casterSlot(), target(0)) == 1)   // 0x435829
+        }
         applyAll()
         mem.setU32(C + 0x550, 1)
     }

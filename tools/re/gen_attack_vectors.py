@@ -49,6 +49,10 @@ def main(argv):
         base_grid = bytes(mu.mem_read(grid, 0x640))
         base_chars = bytes(mu.mem_read(chars, 1024 * 0x48))
         base_regions = {a: bytes(mu.mem_read(a, n)) for a, n in REGIONS}
+        # 每組前還原整個資料區與戰場緩衝區，避免上一組的狀態漏到下一組
+        image = bytes(mu.mem_read(0x48B000, 0x532000 - 0x48B000))
+        scratch = struct.unpack("<I", mu.mem_read(0x48B0E0 + 0xC, 4))[0]
+        bufs = [(buf, bytes(mu.mem_read(buf, 0x2000))), (scratch, bytes(mu.mem_read(scratch, 0x1900)))]
         onmap = [s for s in range(250) if base_units[s * 0x30 + 0x0C] == 2 and struct.unpack_from("<H", base_units, s * 0x30)[0] != 0xFFFF]
         sides = {s: (0 if s < 60 and base_units[s * 0x30 + 5] < 2 else 1) for s in onmap}
         if len(set(sides.values())) < 2:
@@ -60,7 +64,8 @@ def main(argv):
             units = bytearray(base_units)
             occ = bytearray(base_grid)
             cdata = bytearray(base_chars)
-            a = rnd.choice(onmap)
+            mine = [s for s in onmap if base_units[s * 0x30 + 5] == 0]
+            a = rnd.choice(mine) if mine and rnd.random() < 0.4 else rnd.choice(onmap)
             changed = randomize(rnd, units, occ, cdata, onmap, classes, w, h, a)
             foes = [s for s in onmap if sides[s] != sides[a]]
             b = rnd.choice(foes)
@@ -82,8 +87,16 @@ def main(argv):
                 if struct.unpack_from("<I", units, u + 0x10)[0] == 0:
                     struct.pack_into("<I", units, u + 0x10, rnd.randrange(1, 300))
                 units[u + 0x0D] &= ~0x86 & 0xFF
-            if units[a * 0x30 + 0x0E] == 4:
-                units[a * 0x30 + 0x0E] = 0
+            # 我方攻擊方一半把經驗設在快升級的地方，等級偶爾放在轉職前（19、39）
+            ca = (struct.unpack_from("<H", units, a * 0x30)[0] & 0xFFF) * 0x48
+            if units[a * 0x30 + 5] == 0 and rnd.random() < 0.5:
+                cdata[ca + 0x2D] = rnd.randrange(85, 100)
+                if rnd.random() < 0.3:
+                    cdata[ca + 0x2C] = rnd.choice([19, 39])
+                changed.add(ca // 0x48)
+                mu.mem_write(chars, bytes(cdata))
+            if units[a * 0x30 + 0x0E] in (4, 7):   # 0x43AAF7 是電腦方的攻擊（我方操作另有路徑）
+                units[a * 0x30 + 0x0E] = rnd.choice([0, 1, 2, 3])
             seed = rnd.randrange(1 << 32)
             rolls = {}
             for addr, size in ROLL_STATE:
@@ -97,6 +110,9 @@ def main(argv):
                     rolls[addr] = bytes(mu.mem_read(addr, size))
             plen = rnd.randrange(0, 6)
             # 狀態寫入模擬器
+            mu.mem_write(0x48B000, image)
+            for addr, data in bufs:
+                mu.mem_write(addr, data)
             for addr, data in base_regions.items():
                 mu.mem_write(addr, data)
             mu.mem_write(t.UNITS, bytes(units))

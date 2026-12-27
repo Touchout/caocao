@@ -2,6 +2,7 @@ package ccz.battle
 
 import ccz.data.Characters
 import ccz.data.Equipment
+import ccz.data.Stats
 import ccz.script.EngineMemory
 
 /**
@@ -82,8 +83,7 @@ class Fight(private val bf: BattleField) {
      * 0x407961(武器)：沒有 → 可以；道具種類（0x40B444）3 → 不行；2 → +0x17 = 0xFF、等於系別、或在表 0x44C341
      * （FF 值 系別… FF …）列出的系別 → 可以；其他看兵種資料（0x4A2A27 + 0x23 × 兵種）+9 + 道具 +0x11 ≠ 0。
      */
-    private fun canUseWeapon(cp: Long): Boolean {
-        val id = mem.u8(cp + 0x2E)
+    private fun canUseWeapon(cp: Long, id: Int = mem.u8(cp + 0x2E)): Boolean {
         if (id == 0xFF) return true
         val rec = ITEMS + 0x19L * id
         val kind = Equipment.itemKind(mem, id)
@@ -972,19 +972,74 @@ class Fight(private val bf: BattleField) {
     }
 
     /**
-     * 0x4088CD(武將, 經驗, 1)：等級 < 100 時：經驗 ≥ 100 → 升級（0x408D52 → 0x4073F3，還沒移植）並扣 100；
-     * 等級 ≥ 100 → +0x2D = 0xFF，否則 = 經驗。
+     * 0x4088CD(武將, 經驗, 1)：等級 < 100 時：經驗每滿 100 升一級（0x408D52）並扣 100；等級 ≥ 100 → +0x2D = 0xFF，否則 = 剩下的經驗。
      */
     private fun addExp(cp: Long, exp0: Long) {
         if (mem.u8(cp + 0x2C) >= 0x64) return
         var exp = exp0
         while (exp >= 0x64) {
-            gap("0x408D52 升級")
-            mem.setU8(cp + 0x2C, mem.u8(cp + 0x2C) + 1)
+            levelUp(cp)
             exp -= 0x64
-            if (mem.u8(cp + 0x2C) >= 0x64) break
         }
         mem.setU8(cp + 0x2D, if (mem.u8(cp + 0x2C) >= 0x64) 0xFF else (exp and 0xff).toInt())
+    }
+
+    /**
+     * 0x408D52(1, 1, 武將)：升一級（0x4073F3）；之後等級 / 20（最多 2）> 兵種階段（兵種 % 3，2 = 最高）時轉職（0x41EC1A）——
+     * 但兵種要 ≥ 0x80 才會走到（有號比較），實際上不轉職。
+     */
+    private fun levelUp(cp: Long) {
+        levelUp4073F3(cp, 1)
+        val cls = mem.u8(cp + 0x2B)
+        // 原版 `cmp al, 0xff; jg` 是有號比較：兵種 0–0x7F 一律跳出，所以 6.6 實際上不會自動轉職
+        if (cls.toByte() > -1) return
+        var tier = mem.u8(cp + 0x2C) / 20
+        if (tier >= 3) tier = 2
+        if (tier == 0) return
+        val cur = cls % 3
+        if (cur == 2 || tier <= cur) return
+        promote(cp, tier - cur)
+    }
+
+    /**
+     * 0x4073F3(武將, n, 顯示)：等級 + n（最多 255），每項能力（攻擊…MP，0–6）加 n 次每級成長（0x4250B6 → 0x406ECA）；
+     * [0x505FF8] ≠ 0 時五維項改用 0x43A409（還沒移植）。等級 ≥ 100 → +0x2D = 0xFF。顯示的部分不做。
+     */
+    fun levelUp4073F3(cp: Long, n0: Int) {
+        var n = n0
+        val lvl = mem.u8(cp + 0x2C)
+        if (((0xFF - n) and 0xff) < lvl) n = 0xFF - lvl
+        mem.setU8(cp + 0x2C, (lvl + n) and 0xff)
+        val ch = charId(cp)
+        if (mem.u32(0x505FF8L) != 0L) gap("0x43A409 五維制的升級")
+        for (i in 0 until 7) {
+            val g = Stats.growth(mem, mem.u8(cp + 0x2B), i, ch)
+            repeat(n) { Stats.add(mem, ch, i, g) }
+        }
+        if (mem.u8(cp + 0x2C) >= 0x64) mem.setU8(cp + 0x2D, 0xFF)
+    }
+
+    /**
+     * 0x41EC1A(n, 武將)：武將在場才轉職：n 次 0x41D468（兵種 + 1，每項能力 + 2 × 新兵種的每級成長（0x413FAC，第 0 階不加））；
+     * 之後裝備不能用的換掉（0x407FD4，還沒移植）。[0x505FC4] ≠ 0 時 0x4149CF（還沒移植）。
+     */
+    private fun promote(cp: Long, n: Int) {
+        if (unitOfChar(cp) == 0xFF) return
+        val ch = charId(cp)
+        repeat(n) {
+            mem.setU8(cp + 0x2B, mem.u8(cp + 0x2B) + 1)                             // 0x40E01F
+            for (i in 0 until 7) Stats.add(mem, ch, i, promotionBonus(cp, i))
+            for (k in 0 until 3) if (!canUseWeapon(cp, mem.u8(cp + 0x2E + 3 * k))) gap("0x407FD4 轉職後換裝備")
+        }
+        if (mem.u8(0x505FC4L) != 0) gap("0x4149CF 轉職")
+    }
+
+    /** 0x413FAC(項, 武將, 1)：我軍、兵種 ≤ 0x3B、不是第 0 階 → 2 × 兵種每級成長（0x425097），否則 0。 */
+    private fun promotionBonus(cp: Long, i: Int): Int {
+        if (mem.u8(cp + 0x2A) == 0xFF) return 0
+        val cls = mem.u8(cp + 0x2B)
+        if (cls > 0x3B || cls % 3 == 0) return 0
+        return 2 * Stats.classGrowth(mem, cls, i, charId(cp))
     }
 
     /**

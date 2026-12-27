@@ -66,6 +66,10 @@ object Stats {
         return growthAdjust(mem, character, stat, r)
     }
 
+    /** 0x425097：兵種資料的項目成長（+2 + 項目）加成長修正。 */
+    fun classGrowth(mem: EngineMemory, unitClass: Int, stat: Int, character: Int): Int =
+        growthAdjust(mem, character, stat, mem.u8(NewGame.CLASSES + 0x23L * (unitClass and 0xff) + 2 + stat))
+
     /** 0x4250B6：兵種 [unitClass] 的項目 [stat] 每級成長。項目 0–4 = (等第 + 兵種值) / 2（負數當 0），其他 = 兵種值。 */
     fun growth(mem: EngineMemory, unitClass: Int, stat: Int, character: Int): Int {
         val g = growthAdjust(mem, character, stat, mem.u8(NewGame.CLASSES + 0x23L * (unitClass and 0xff) + 2 + stat))

@@ -62,7 +62,7 @@ class StatsTest {
                     val v = if (raw < 0) mem.intVar(-raw) else raw.toLong()
                     Stats.op38(mem, ch, o.getInt("stat"), o.getInt("op"), v)
                 }
-                "78" -> Attributes.execute(mem, o.getInt("attr"), ch, o.getInt("mode"), o.getInt("var"))
+                "78" -> { Attributes.execute(mem, o.getInt("attr"), ch, o.getInt("mode"), o.getInt("var")); true }
                 else -> {
                     val got = Stats.levelGrowth(mem, ch, o.getInt("stat"))
                     val exp = o.getLong("expect").toInt()

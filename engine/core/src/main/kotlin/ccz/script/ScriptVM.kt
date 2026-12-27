@@ -1,5 +1,6 @@
 package ccz.script
 
+import ccz.data.ModLibrary
 import ccz.data.Stats
 
 /** 劇本執行時需要畫面處理的事件。 */
@@ -126,6 +127,9 @@ class ScriptVM(private val data: ByteArray, val mem: EngineMemory, private val h
 
     /** 認得但還沒移植的原版行為（說明 → 次數），除錯用。 */
     val gaps = HashMap<String, Int>()
+
+    /** 劇本檔內容（0x72 的字串參數原版直接在上面解析）。 */
+    val script: ByteArray get() = data
 
     fun u16(p: Int) = (data[p].toInt() and 0xff) or ((data[p + 1].toInt() and 0xff) shl 8)
 
@@ -425,7 +429,7 @@ class ScriptVM(private val data: ByteArray, val mem: EngineMemory, private val h
         else -> false
     }
 
-    private fun exec(ins: Instr) {
+    internal fun exec(ins: Instr) {
         val p = ins.params
         when (ins.op) {
             0x02 -> {}
@@ -433,14 +437,20 @@ class ScriptVM(private val data: ByteArray, val mem: EngineMemory, private val h
             0x0A -> {
                 for (i in 0 until 256) mem.setFlag(i, false)
                 for (i in 0 until 320) mem.setU32(EngineMemory.LOCAL_DWORDS + 4L * i, 0)
+                ModLibrary.reset(mem) // 0x473DE1
+            }
+            // 0x4157FA → 0x4745A7：記下目前的 CD 音軌 [0x4B0774]（播放本身是聲音，不做）
+            0x24 -> {
+                val v = p[0].value and 0xffff
+                if (v == 0xFF) mem.setU8(BGM, 0xFF) else if (v + 2 < 0xFF) mem.setU8(BGM, v + 2)
             }
             0x0B -> mem.setFlag(p[0].value, p[1].value != 0)
             0x77 -> VarOps.assign(mem, p[0].value, p[1].value.toLong() and MASK, p[2].value, p[3].value, p[4].value.toLong() and MASK)
             0x38 -> if (!Stats.op38(mem, p[0].value, p[1].value, p[2].value, p[3].value.toLong() and MASK)) gaps.merge("0x38 戰場單位", 1, Int::plus)
             0x78 -> {
                 val (v, mode, ch, attr) = p.take(4).map { it.value }
-                if (!Attributes.execute(mem, attr, ch, mode, v)) gaps.merge("0x78 升級", 1, Int::plus)
-                else if (mode == 1) host.attrWritten(ch, attr)
+                Attributes.execute(mem, attr, ch, mode, v)
+                if (mode == 1) host.attrWritten(ch, attr)
             }
             0x14, 0x7A -> dialogue(null, p[0].text!!)
             0x15 -> dialogue(p[0].value, p[2].text!!)
@@ -491,6 +501,7 @@ class ScriptVM(private val data: ByteArray, val mem: EngineMemory, private val h
         private const val MASK = 0xFFFFFFFFL
 
         /** 關卡計數 word：偶 2n → R_n、奇 2n+1 → S_n（0x417EEA）。 */
+        const val BGM = 0x4B0774L
         const val STAGE = 0x4B0776L
         /** 出陣按鈕按過了（0x4197E4 設 1，0x07 讀）。 */
         const val SORTIE_PRESSED = 0x4AE4C0L

@@ -14,8 +14,8 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 
 /**
- * 劇情串接：新遊戲 → R_000 → R_001 → R_150 → S_000。需要遊戲檔：./gradlew :core:test -Pgame=<遊戲目錄>
- * 原版標準答案：python3 tools/re/story_trace.py <遊戲目錄> out/story_vectors.json 1 2,1,2,2,1,1,1,1,1,1,1
+ * 劇情串接：新遊戲 → R_000 → R_001 → R_150 → S_000 → R_001 → R_072 → S_072。需要遊戲檔：./gradlew :core:test -Pgame=<遊戲目錄>
+ * 原版標準答案：python3 tools/re/story_trace.py <遊戲目錄> out/story_vectors.json 145 2,1,2,2,1,1,1,1,1,1,1
  * （原版自己的 0x4180C1 跑城內劇本），每次載入劇本時逐 byte 比對變數、旗標、武將資料、入隊名單等。
  */
 class StoryTest {
@@ -57,7 +57,7 @@ class StoryTest {
     private fun newRun(f: GameFiles) = Run(StorySession(f, GameData(f), ClassTables(f)), ArrayDeque(answers))
 
     @Test
-    fun matchesOriginalUpToFirstBattle() {
+    fun matchesOriginalAtEveryLoad() {
         val f = files ?: return
         if (!vectors.exists()) { println("沒有 ${vectors.path}，略過"); return }
         val o = JSONObject(vectors.readText())
@@ -67,7 +67,7 @@ class StoryTest {
         val bad = ArrayList<String>()
         var i = 0
         while (i < loads.length()) {
-            run.next { e ->
+            val ev = run.next { e ->
                 val x = loads.getJSONObject(i++)
                 if (e.name != x.getString("name") || e.counter != x.getInt("counter")) fail("劇本順序：引擎 ${e.name}，原版 ${x.getString("name")}")
                 for (k in 0 until regions.length()) {
@@ -81,7 +81,13 @@ class StoryTest {
                         diff.take(8).joinToString { "%x 原版 %s 引擎 %02x".format(r.getLong(1) + it, hex.substring(2 * it, 2 * it + 2), run.story.mem.u8(r.getLong(1) + it)) }
                 }
             }
+            if (ev is StoryEvent.Show && ev.event == ScriptEvent.PlayerPhase) {
+                // 兩邊都直接設成勝利（story_trace.py 的 win）
+                WinBattle.retreatEnemies(run.story.mem)
+                run.story.battle!!.afterAction()
+            } else if (ev !is StoryEvent.Script) fail("$ev（${run.loads}）")
         }
+        assertEquals("S_072", run.loads.last())
         println("劇本：${run.loads}，對話 ${run.dialogues} 句")
         println("缺口：${run.story.gaps}")
         println("不認得的指令：" + run.story.unknown.entries.joinToString { "%02x×%d".format(it.key, it.value) })

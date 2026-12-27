@@ -1,5 +1,6 @@
 package ccz.data
 
+import ccz.battle.Deployment
 import ccz.io.GameFiles
 import ccz.script.EngineMemory
 
@@ -29,6 +30,26 @@ object NewGame {
         copy(mem, TERRAIN, data[4], 40 * 60)
         loadEntry2(mem, data[2])
         loadStrategies(mem, data[5])
+        resetState(mem)
+    }
+
+    /** 遊戲狀態區塊 [0x4B0770]（0x2BC bytes，會存進存檔）。 */
+    const val STATE = 0x4B0770L
+
+    /**
+     * 0x42BAF8（標題畫面 0x404C84 載完資料後呼叫）：倉庫 200 格全填 0xFF（= 空）、出陣名單清空、人數上限 1、
+     * 消耗品歸零。[STATE] +0 的系統設定原版會再從系統檔 SV.E5S 覆蓋（0x4241A3），這裡保留預設值。
+     */
+    fun resetState(mem: EngineMemory) {
+        mem.setU32(STATE, 0x1011F)
+        mem.setU32(STATE + 4, 0xFF)          // 含關卡計數 [0x4B0776] = 0
+        mem.setU32(STATE + 0x0C, 0)          // 金錢
+        mem.setU8(STATE + 0x10, 0)
+        mem.setU8(STATE + 0x12, 0)           // 忠奸值
+        for (i in 0 until 600) mem.setU8(Join.WAREHOUSE + i, 0xFF)
+        for (i in 0 until 0x160) mem.setU8(DataOps.CONSUMABLES + i, 0)
+        mem.setU8(STATE + 0x26B, 1)
+        Deployment.resetSortieLists(mem)     // 0x41C96D
     }
 
     private fun copy(mem: EngineMemory, dest: Long, src: ByteArray, n: Int, from: Int = 0) {

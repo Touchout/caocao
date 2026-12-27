@@ -1,5 +1,6 @@
 package ccz.battle
 
+import ccz.data.Join
 import ccz.data.Characters
 import ccz.data.Equipment
 import ccz.data.HexzMap
@@ -682,6 +683,44 @@ class BattleField(
     }
 
     /**
+     * 0x3B 武将加入 在戰場上（0x45B771）：(武將, 陣營 0 我軍／1 友軍／2 敵軍)。把武將的單位搬到那個陣營的空格
+     * （沒有空格時原單位撤退）；加入我軍時我軍標識 = 0，我軍單位轉到別的陣營時離隊（0xFF）。
+     */
+    fun join(character: Int, side: Int) {
+        val ch = character and 0xffff
+        if (ch == 0xFFFF) return
+        val old = Units.liveUnitOf(mem, ch)
+        if (old < 0) return
+        val s = side and 0xff
+        val (from, to, camp) = when (s) { 0 -> Triple(0, 0x14, 0); 1 -> Triple(0x14, 0x3C, 1); else -> Triple(0x3C, 0xFA, 2) }
+        val u = unit(old)
+        if (mem.u8(u + 5) == camp) return
+        fun army() {
+            if (from == 0) Join.setArmy(mem, rawCharacters, ch, 0, 0, gap)
+            else if (mem.u8(u + 5) == 0) Join.setArmy(mem, rawCharacters, ch, 0xFF, 0, gap)
+        }
+        if (mem.u8(u + 0x0C) == 3) { army(); return }
+        val new = (from until to).firstOrNull { mem.u8(unit(it) + 0x0C) == 0 }
+        if (new == null && mem.u8(u + 0x0C) == 2) removeFromMap(old, false)   // 0x441744(0, 0)
+        army()
+        if (new == null) return
+        if (mem.u8(u + 0x0C) == 2) setOccupant(mem.u8(u + 6), mem.u8(u + 7), 0xFF)  // 0x40D84B
+        val n = unit(new)
+        if (new != old) {
+            // 0x4081A6
+            mem.bytes(u, Units.SIZE).forEachIndexed { i, b -> mem.setU8(n + i, b.toInt() and 0xff) }
+            val camp5 = if (s == 0xFF) 2 else s
+            mem.setU8(n + 5, camp5)
+            mem.setU8(n + 0x0E, if (camp5 == 0) 7 else 1)
+            mem.setU32(n + 8, 0xFF)
+            mem.setU8(n + 4, new)
+            mem.setU32(Deployment.record(new), mem.u32(n))
+            resetUnit(mem.u8(u + 4))
+        }
+        if (mem.u8(n + 0x0C) == 2) setOccupant(mem.u8(n + 6), mem.u8(n + 7), mem.u8(n + 4))   // 0x41BD67
+    }
+
+    /**
      * 0x45A7A2 → 0x441744(消失, 旗標)：從地圖上移除（狀態 3），以這個單位為目標的單位改回預設行動。
      * 0x45A7A2 在前後設、清 +0x0D bit 0x80，結果是清掉。
      */
@@ -813,7 +852,7 @@ class BattleField(
      * 0x42E2ED：陣營分類（0 我軍、1 友軍、2 敵軍、3 …）。格 < 20 → 0、< 60 → 1；其他看 +5：2 → 2；3 → 3；
      * 5 → [0x501AD8 + 格] ≠ 0 ? 4 : 2；6 → [0x501AD8 + 格] ≠ 0 ? 5 : 3；其他照 +5（≥ 4 時減 1）。
      */
-    private fun sideCategory(slot: Int): Int {
+    internal fun sideCategory(slot: Int): Int {
         val c = when {
             slot < 0x14 -> 0
             slot < 0x3C -> 1
@@ -833,7 +872,7 @@ class BattleField(
     }
 
     /** 0x45AED1：陣營篩選 0–3 = 分類相同、4 = 0 或 1、5 = 2 或 3、6 = 全部。 */
-    private fun matchSide(filter: Int, cat: Int): Boolean = when (filter) {
+    internal fun matchSide(filter: Int, cat: Int): Boolean = when (filter) {
         in 0..3 -> cat == filter
         4 -> cat <= 1
         5 -> cat == 2 || cat == 3

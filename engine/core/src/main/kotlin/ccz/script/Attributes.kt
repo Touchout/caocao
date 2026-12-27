@@ -1,6 +1,7 @@
 package ccz.script
 
 import ccz.data.Characters
+import ccz.data.Join
 import ccz.data.Stats
 
 /**
@@ -73,21 +74,21 @@ object Attributes {
 
     /**
      * 執行 0x78：mode 0 = 變數 ← 屬性；mode 1 = 屬性 ← 變數。
-     * 回傳 false 表示遇到還沒實作的原版行為（升級，0x4073F3）。
      */
-    fun execute(mem: EngineMemory, attr: Int, character: Int, mode: Int, variable: Int): Boolean {
+    fun execute(mem: EngineMemory, attr: Int, character: Int, mode: Int, variable: Int) {
         val s = slots[attr]
-        val a = address(mem, s, character) ?: return true
+        val a = address(mem, s, character) ?: return
         val v = mem.u32(mem.intVarAddr(variable))
         if (mode == 0) {
             mem.setU32(mem.intVarAddr(variable), read(mem, a, s.width))
-            return true
+            return
         }
         when (s.width) {
             1 -> {
-                // 人物等級往上調：原版呼叫升級函式 0x4073F3（依兵種成長算能力值），還沒移植
-                if (s.kind == Kind.CHARACTER && s.offset == 0x2C && (v and 0xff) > mem.u8(a)) return false
-                mem.setU8(a, (v and 0xff).toInt())
+                // 人物等級往上調：原版呼叫升級函式 0x4073F3（依兵種成長算能力值）
+                if (s.kind == Kind.CHARACTER && s.offset == 0x2C && (v and 0xff) > mem.u8(a)) {
+                    Join.levelUp(mem, character, ((v and 0xff) - mem.u8(a)).toInt())
+                } else mem.setU8(a, (v and 0xff).toInt())
             }
             2 -> {
                 // 能力 0x11..0x1F（攻擊～士氣、HP、MP）：先記能力修正紀錄（0x408B52，視為「設定」）
@@ -100,7 +101,6 @@ object Attributes {
             }
             else -> mem.setU32(a, v)
         }
-        return true
     }
 
 }

@@ -163,14 +163,17 @@ object Join {
     }
 
     /** 0x40D693：裝備欄的道具放進倉庫第一個空格（沒有道具就不寫）。 */
-    private fun store(mem: EngineMemory, e: Long, gap: (String) -> Unit) {
-        val id = mem.u8(e)
-        if (id == 0xFF) return
+    private fun store(mem: EngineMemory, e: Long, gap: (String) -> Unit) =
+        store(mem, mem.u8(e), mem.u8(e + 1), mem.u8(e + 2), gap)
+
+    /** 0x40D693(道具, 等級, 經驗)。滿了時原版開丟棄畫面（0x4301B2），還沒移植。 */
+    fun store(mem: EngineMemory, id: Int, level: Int, exp: Int, gap: (String) -> Unit) {
         val slot = (0 until 200).firstOrNull { mem.u8(WAREHOUSE + 3L * it) == 0xFF }
-        if (slot == null) { gap("0x40D693 倉庫滿了（0x4301B2；開新遊戲時倉庫怎麼清空還沒讀）"); return }
+        if (id == 0xFF) return
+        if (slot == null) { gap("0x40D693 倉庫滿了（丟棄畫面 0x4301B2）"); return }
         mem.setU8(WAREHOUSE + 3L * slot, id)
-        mem.setU8(WAREHOUSE + 3L * slot + 1, mem.u8(e + 1))
-        mem.setU8(WAREHOUSE + 3L * slot + 2, mem.u8(e + 2))
+        mem.setU8(WAREHOUSE + 3L * slot + 1, level)
+        mem.setU8(WAREHOUSE + 3L * slot + 2, exp)
     }
 
     /**
@@ -213,7 +216,7 @@ object Join {
     }
 
     /** 0x4095B9(我軍標識, how)：標識有變時記進入隊名單。 */
-    private fun setArmy(mem: EngineMemory, raw: ByteArray, character: Int, army: Int, how: Int, gap: (String) -> Unit) {
+    fun setArmy(mem: EngineMemory, raw: ByteArray, character: Int, army: Int, how: Int, gap: (String) -> Unit) {
         val r = Characters.addr(mem, character)
         if (mem.u8(r + 0x2A) == army) return
         mem.setU8(r + 0x2A, army)

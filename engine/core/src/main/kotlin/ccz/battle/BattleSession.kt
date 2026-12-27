@@ -1,5 +1,8 @@
 package ccz.battle
 
+import ccz.data.DataOps
+import ccz.data.ModLibrary
+import ccz.data.ModLibrary.STRING_AT
 import ccz.data.Characters
 import ccz.data.ClassTables
 import ccz.data.Equipment
@@ -165,7 +168,7 @@ class BattleSession(
         when (ins.op) {
             // 背景显示：模式 3 = 戰場，0x15 = 地圖編號 + 變數4051 × 100；其他模式只記下遊戲狀態（戰後劇情回到城內）
             0x6F -> Join.discard(mem, p[0].value and 0xffff) { vm.gaps.merge(it, 1, Int::plus) }
-            0x3B -> if (mem.u8(Effects.GAME_MODE) == 3) vm.gaps.merge("0x3B 戰場上加入（0x45B771）", 1, Int::plus)
+            0x3B -> if (mem.u8(Effects.GAME_MODE) == 3) f?.join(p[0].value, p[1].value)
                 else Join.join(mem, rawCharacters, p[0].value, p[1].value, p[2].value) { vm.gaps.merge(it, 1, Int::plus) }
             0x27 -> if (ins.param(0x2D)?.value != 3 && battle != null) mem.setU8(Effects.GAME_MODE, ins.param(0x2D)!!.value)
                 else if (ins.param(0x2D)?.value == 3 && battle == null) {
@@ -254,7 +257,12 @@ class BattleSession(
             // 战斗结束（0x417AD7）／战斗失败（0x415890）：戰場狀態時戰場物件 +1 = 2／3（0x4144AB → 0x40BE38）
             0x49 -> if (f != null) mem.setU8(BattleTests.BATTLE + 1, 2)
             0x0E -> if (f != null) mem.setU8(BattleTests.BATTLE + 1, 3)
-            0x1C, 0x1D, 0x1E, 0x24, 0x23, 0x72, 0x08, 0x20, 0x5D, 0x56, 0x57, 0x1B,
+            0x72 -> ModLibrary.call(mem, p[0].value, vm.script, ins.pos + STRING_AT, f) { vm.gaps.merge(it, 1, Int::plus) }
+            0x59 -> DataOps.loot(mem, p.map { it.value }.toIntArray()) { vm.gaps.merge(it, 1, Int::plus) }
+            0x3D -> DataOps.getItem(mem, IntArray(4) { p[it].value }) { vm.gaps.merge(it, 1, Int::plus) }
+            0x3A -> DataOps.money(mem, IntArray(3) { p[it].value })
+            0x39 -> DataOps.levelUp(mem, p[0].value and 0xffff, p[1].value, mem.u8(Effects.GAME_MODE) == 3) { vm.gaps.merge(it, 1, Int::plus) }
+            0x1C, 0x1D, 0x1E, 0x23, 0x08, 0x20, 0x5D, 0x56, 0x57, 0x1B,
             0x09, 0x50, 0x5A, 0x64, 0x65, 0x66, 0x5B, 0x5C, 0x21 -> {}
             else -> return false
         }

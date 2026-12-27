@@ -5,6 +5,8 @@ import ccz.battle.Deployment
 import ccz.battle.Effects
 import ccz.battle.Rng
 import ccz.data.Characters
+import ccz.data.DataOps
+import ccz.data.ModLibrary
 import ccz.data.ClassTables
 import ccz.data.Equipment
 import ccz.data.GameData
@@ -285,8 +287,17 @@ class StorySession(
             0x35 -> mem.setU16(Attributes.FACES + 0x800 + 2L * p[0], p[1].toLong() and 0xffff) // 0x411F2D：R 形象表
             0x3E -> Join.equip(mem, p) { vm.gaps.merge(it, 1, Int::plus) }
             0x6F -> Join.discard(mem, p[0] and 0xffff) { vm.gaps.merge(it, 1, Int::plus) }
-            // 0x72 信息传送：MOD 的擴充函式庫（跳轉表 0x47D8DF，例如改武將成長），還沒移植
-            0x72 -> vm.gaps.merge("0x72 MOD 函式 ${p[0]}", 1, Int::plus)
+            // 0x72 信息传送：MOD 的擴充函式庫（跳轉表 0x47D8DF，例如改武將成長）
+            0x72 -> ModLibrary.call(mem, p[0], vm.script, ins.pos + ModLibrary.STRING_AT, null) { vm.gaps.merge(it, 1, Int::plus) }
+            0x59 -> DataOps.loot(mem, p.toIntArray()) { vm.gaps.merge(it, 1, Int::plus) }
+            0x3D -> DataOps.getItem(mem, p.toIntArray()) { vm.gaps.merge(it, 1, Int::plus) }
+            0x3A -> DataOps.money(mem, p.toIntArray())
+            0x39 -> DataOps.levelUp(mem, p[0] and 0xffff, p[1], false) { vm.gaps.merge(it, 1, Int::plus) }
+            // 0x4B 我军出场设定（0x415E33，城內與戰場同一段）
+            0x4B -> {
+                val ints = ins.params.filter { it.type == 0x04 }
+                Deployment.placePlayer(mem, ints[0].value, ints[1].value, ints[2].value, ins.param(0x2B)!!.value, ins.param(0x26)?.value ?: 0xFFFF)
+            }
             // 0x06 我军出场限制（0x415B4F）：(旗標, 上限, 強制 × 5, 排除 × 5)
             0x06 -> {
                 Deployment.appendLists(mem, p.subList(2, 7), p.subList(7, 12))
@@ -312,7 +323,7 @@ class StorySession(
                 if (p[0] != 0) vm.gaps.merge("0x28 自由走動（0x40DFBA）", 1, Int::plus)
             }
             // 只影響畫面、聲音
-            0x09, 0x1C, 0x1D, 0x1E, 0x22, 0x23, 0x24, 0x29, 0x2A, 0x2B, 0x2C, 0x2F, 0x30, 0x31, 0x32, 0x33, 0x34 -> {}
+            0x09, 0x1C, 0x1D, 0x1E, 0x22, 0x23, 0x29, 0x2A, 0x2B, 0x2C, 0x2F, 0x30, 0x31, 0x32, 0x33, 0x34 -> {}
             else -> return false
         }
         return true

@@ -33,13 +33,12 @@ class AttrTest {
         if (!vectors.exists()) { println("沒有 ${vectors.path}，略過"); return }
         val root = JSONObject(vectors.readText())
         val mem = EngineMemory(f.bytes("Ekd5.exe"))
-        Characters.init(mem, f.archive("Data.e5")[0])
+        ccz.data.NewGame.init(mem, f)
         val units = root.getString("units").chunked(2).map { it.toInt(16) }
         units.forEachIndexed { i, b -> mem.setU8(Attributes.UNITS + i, b) }
 
         val ops = root.getJSONArray("ops")
         val bad = ArrayList<String>()
-        var gaps = 0
         for (k in 0 until ops.length()) {
             val o = ops.getJSONObject(k)
             val attr = o.getInt("attr"); val ch = o.getInt("char"); val mode = o.getInt("mode"); val v = o.getInt("var")
@@ -47,11 +46,7 @@ class AttrTest {
             val want = HashMap<Long, Int>()
             o.getJSONArray("writes").forEach { w -> (w as org.json.JSONArray).let { want[it.getLong(0)] = it.getInt(1) } }
             val before = regions.map { (a, n) -> mem.bytes(a, n) }
-            if (!Attributes.execute(mem, attr, ch, mode, v)) {
-                gaps++
-                want.forEach { (a, b) -> mem.setU8(a, b) } // 還沒實作的行為：照原版結果同步，繼續比後面的
-                continue
-            }
+            Attributes.execute(mem, attr, ch, mode, v)
             val where = "#$k 屬性 $attr 武將 $ch 模式 $mode"
             for ((a, b) in want) if (mem.u8(a) != b) { bad += "$where：%#x 原版 %02x 引擎 %02x".format(a, b, mem.u8(a)); break }
             regions.forEachIndexed { r, (base, n) ->
@@ -62,8 +57,7 @@ class AttrTest {
             }
             want.forEach { (a, b) -> mem.setU8(a, b) }
         }
-        println("0x78：${ops.length()} 筆，還沒實作（升級）$gaps 筆")
+        println("0x78：${ops.length()} 筆")
         if (bad.isNotEmpty()) fail("${bad.size} 筆不同：\n" + bad.take(20).joinToString("\n"))
-        assertTrue(gaps < ops.length() / 20)
     }
 }

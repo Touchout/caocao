@@ -22,6 +22,7 @@ class NewGameTest {
         0x4BE800L until 0x4BE880L, // 畫面 DIB（0x42B88B → 0x40353F，CreateDIBSection）
         0x496F60L until 0x496F64L, // 讀檔緩衝區指標（模擬器的位址）
         0x496E28L until 0x496E34L, // 讀檔時組檔名的字串暫存（"\SV\SV.E5…"）
+        0x492F90L until 0x492FB0L, // 劇本 VM 物件的虛擬表與結果欄位（模擬器的 init_vm 設的，不是原版的新遊戲資料）
     )
 
     @Test

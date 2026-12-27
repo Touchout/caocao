@@ -57,7 +57,7 @@ object Characters {
      * 0x40A72C：名字第 9 個 byte 起最多 5 個（遇到 0 或數字停）抄到 +0x3F 起，後面補 0。
      * 抄滿 5 個時原版的 0 寫到 +0x33（照做）。
      */
-    private fun nameSuffix(mem: EngineMemory, r: Long) {
+    internal fun nameSuffix(mem: EngineMemory, r: Long) {
         var i = 0
         while (true) {
             val c = mem.u8(r + 0x10 + i)

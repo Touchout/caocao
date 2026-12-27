@@ -42,6 +42,9 @@ BATTLE_LOOP = 0x44B328      # 0x5A 战场操作开始：進入戰場主迴圈（
 LOAD_ENTRY = 0x41B533       # 讀 Data.e5 某一項到緩衝區（stdcall：檔名, 項目, 目的位址），成功回傳 1
 LOAD_STAR = 0x451313        # 讀 Star.e5（6.6 的道具 104 起）
 LOAD_ALL_DATA = 0x41B639    # 載入全部 Data.e5（武將、道具、兵種、地形、第 2 項、策略）
+STATE_RESET = 0x42BAF8      # 標題畫面載完資料後清遊戲狀態區塊（thiscall ecx = 0x4B0770：倉庫填 FF、出陣名單…）
+STATE_BLOCK = 0x4B0770
+SYSTEM_FILE_SETTINGS = 0x4241A3  # 上面的函式裡從系統檔 SV.E5S 讀設定（模擬器沒有檔案，跳過）
 CHARS_PTR = 0x4CEA00        # 武將執行期資料陣列的指標（1024 × 0x48）
 ITEMS2_PTR = 0x4CEA04       # Data.e5 第 2 項載入後的陣列指標（127 × 0x28）
 LOAD_BUF_PTR = 0x496F60     # 讀檔用的緩衝區指標
@@ -103,6 +106,7 @@ class Original(EexEmu):
         self._stub(MESSAGE, 0, lambda a: {"display": self.cstr(a[1]), "kind": a[0]})
         # 選擇框依 answers（從 0 起）回答，用完一律選第一個（引擎軌跡也答 1）；chosen 記下答過的（從 1 起）
         self.answers, self.chosen = [], []
+        self.pick_no = False
         self._stub(CHOICE_MENU, 3, lambda a: {"choice": a[1], "options": self.cstr(a[0], 200)}, ret=self._choose)
         self._stub(VICTORY, 1, lambda a: {"display": self.cstr(a[0]), "victory": True})
         self._stub(BATTLE_LOOP, 1, lambda a: {"battle_start": True})
@@ -110,7 +114,12 @@ class Original(EexEmu):
         self.mu.hook_add(UC_HOOK_CODE, self._on_sortie, begin=SORTIE_MENU, end=SORTIE_MENU)
 
     def _choose(self):
-        a = self.answers.pop(0) if self.answers else 0
+        if self.answers:
+            a = self.answers.pop(0)
+        else:
+            # 劇情串接（story_trace）：R_001 戰後的「進入夢幻關卡／外傳／不用」選不用，跟 StoryTest 一樣
+            lines = self.events[-1]["options"].split("\n") if self.pick_no else []
+            a = next((i for i, x in enumerate(lines) if "不用" in x), 0)
         self.chosen.append(a + 1)
         return a
 
@@ -129,7 +138,11 @@ class Original(EexEmu):
         self.mu.hook_add(UC_HOOK_CODE, self._on_load_entry, begin=LOAD_ENTRY, end=LOAD_ENTRY)
         self.star = open(os.path.join(os.path.dirname(data_e5_path), "Star.e5"), "rb").read()
         self.mu.hook_add(UC_HOOK_CODE, self._on_load_star, begin=LOAD_STAR, end=LOAD_STAR)
-        return self.call(LOAD_ALL_DATA)
+        ok = self.call(LOAD_ALL_DATA)
+        self._stub(SYSTEM_FILE_SETTINGS, 0, lambda a: None)
+        mu.reg_write(UC_X86_REG_ECX, STATE_BLOCK)
+        self.call(STATE_RESET)
+        return ok
 
     def init_battle_hooks(self, hexzmap_path):
         """開戰初始化需要的攔截：地圖檔 Hexzmap.e5 直接給內容、畫面函式不執行。"""
@@ -206,7 +219,7 @@ class Original(EexEmu):
         mu.reg_write(UC_X86_REG_ESP, esp + 4 + 12)
         mu.reg_write(UC_X86_REG_EIP, ret)
 
-    def call(self, va, *args):
+    def call(self, va, *args, count=50_000_000):
         """呼叫原版函式（cdecl／stdcall 都可以；回傳 eax）。"""
         mu = self.mu
         esp = STACK + 0x80000
@@ -217,7 +230,7 @@ class Original(EexEmu):
         mu.mem_write(esp, struct.pack("<I", RET_MAGIC))
         mu.reg_write(UC_X86_REG_ESP, esp)
         mu.reg_write(UC_X86_REG_EBP, esp + 0x100)
-        mu.emu_start(va, RET_MAGIC, count=50_000_000)
+        mu.emu_start(va, RET_MAGIC, count=count)
         if mu.reg_read(UC_X86_REG_EIP) != RET_MAGIC:
             raise RuntimeError(f"{va:#x} 沒有跑完，停在 {mu.reg_read(UC_X86_REG_EIP):#x}")
         return mu.reg_read(UC_X86_REG_EAX)

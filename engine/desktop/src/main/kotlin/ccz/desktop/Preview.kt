@@ -23,7 +23,8 @@ import javax.imageio.ImageIO
 
 /**
  * 把戰場開戰配置畫成 PNG（跟 Android 版 BattleView 同樣的規則）。
- * 用法：./gradlew :desktop:run --args="<遊戲目錄> <關卡編號> <輸出.png> [武將編號]"
+ * 用法：./gradlew :desktop:run --args="<遊戲目錄> <關卡編號> <輸出.png> [武將編號] [模式]"
+ * 模式：combat:N（第 N 次電腦方攻擊／策略結果）、menu:x,y／strategies:x,y（把武將放到 (x,y) 畫我軍選單）、attack:x,y／cast:x,y（實際執行）。
  * 給了武將編號就顯示他的資料和移動範圍。第 5 個參數給 dialog:N 時，改畫第 N 句對話的對話框（版面同 App）。
  */
 fun main(args: Array<String>) {
@@ -47,9 +48,39 @@ fun main(args: Array<String>) {
             else -> {}
         }
     }
+    val mode = args.getOrNull(4) ?: ""
+    // combat:N：進入回合，玩家每回合直接結束，停在第 N 次攻擊／策略的結果（畫面跟 App 一樣飄數字）
+    var combat: ScriptEvent.Combat? = null
+    if (mode.startsWith("combat:")) {
+        val want = mode.removePrefix("combat:").toInt()
+        var n = 0
+        session.startTurns()
+        run loop@{
+            repeat(400000) {
+                when (val e = session.next()) {
+                    null -> if (session.playerPhase) session.endPlayerPhase() else return@loop
+                    is ScriptEvent.Choice, is ScriptEvent.YesNo -> session.answer(1)
+                    is ScriptEvent.Combat -> if (++n == want) { combat = e; return@loop }
+                    is ScriptEvent.BattleEnd -> return@loop
+                    else -> {}
+                }
+            }
+        }
+    }
     val battle = session.battle!!
     val map = battle.map
     val mapImage = ImageIO.read(files.find(HexzMap.imagePath(map.id)))
+    // menu:x,y／strategies:x,y：先把指定武將放到 (x, y)（只是預覽，不檢查移動範圍）
+    val at = mode.substringAfter(':', "").split(',').mapNotNull { it.toIntOrNull() }
+    if (at.size == 2) args.getOrNull(3)?.toInt()?.let { id -> battle.unitOf(id)?.let { battle.field.moveUnit(it.slot, at[0], at[1]) } }
+    // attack:x,y／cast:x,y：放好之後實際執行玩家攻擊（第一個目標）或第一個可用策略，畫出結果
+    if (at.size == 2 && (mode.startsWith("attack") || mode.startsWith("cast"))) battle.unitOf(args[3].toInt())?.let { u ->
+        val f = battle.field
+        val uu = ccz.battle.Units.unit(u.slot)
+        combat = if (mode.startsWith("attack")) f.fight.targets(uu).firstOrNull()?.let { f.playerAttack(u.slot, it) }
+        else f.cast.menu(uu).firstOrNull { f.cast.targets(uu, it).isNotEmpty() }?.let { s -> f.playerCast(u.slot, s, f.cast.targets(uu, s).first()) }
+        println("未移植：" + session.vm.gaps.keys.filter { "0x4" in it }.take(6))
+    }
     val units = battle.units.filter { !it.hidden }
     val focus = args.getOrNull(3)?.toInt()?.let { id -> units.firstOrNull { it.character == id } }
 
@@ -61,7 +92,7 @@ fun main(args: Array<String>) {
     g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
     g.drawImage(mapImage, 0, 0, null)
 
-    focus?.let { u ->
+    if (at.size != 2) focus?.let { u ->
         val r = battle.range(u)
         g.color = if (u.side == Side.ENEMY) Color(255, 60, 60, 90) else Color(60, 120, 255, 100)
         for ((x, y) in r.tiles()) g.fillRect(x * TILE, y * TILE, TILE, TILE)
@@ -88,6 +119,58 @@ fun main(args: Array<String>) {
         g.composite = AlphaComposite.SrcOver
         g.color = when (u.side) { Side.PLAYER -> Color(230, 60, 60); Side.ALLY -> Color(240, 170, 40); Side.ENEMY -> Color(60, 120, 240) }
         g.fillRect(u.x * TILE + 2, u.y * TILE + TILE - 6, TILE - 4, 4)
+    }
+    combat?.let { c ->
+        g.font = Font("WenQuanYi Zen Hei", Font.BOLD, 20)
+        for (h in c.hits) {
+            val lines = ArrayList<Pair<String, Color>>()
+            val dh = h.hpAfter - h.hpBefore
+            val dm = h.mpAfter - h.mpBefore
+            if (dh < 0) lines += "-${-dh}" to Color(255, 80, 80)
+            if (dh > 0) lines += "+$dh" to Color(90, 230, 110)
+            if (dm != 0L && !(h.character == c.attacker && dm < 0 && dh == 0L)) lines += "MP ${if (dm > 0) "+" else ""}$dm" to Color(110, 170, 255)
+            if (h.defeated) lines += "撤退" to Color(255, 220, 120)
+            lines.forEachIndexed { i, (t, col) ->
+                val w = g.fontMetrics.stringWidth(t)
+                val x = h.x * TILE + TILE / 2 - w / 2
+                val y = h.y * TILE + 12 + i * 20
+                g.color = Color.BLACK
+                for (dx in -2..2) for (dy in -2..2) g.drawString(t, x + dx, y + dy)
+                g.color = col
+                g.drawString(t, x, y)
+            }
+        }
+        val who = Zh.toTraditional(data.characters[c.attacker].name)
+        val title = if (c.strategy == 0xFF) "$who 攻擊" else "$who 使用「${Zh.toTraditional(c.strategyName)}」"
+        g.font = Font("WenQuanYi Zen Hei", Font.PLAIN, 24)
+        val w = g.fontMetrics.stringWidth(title) + 40
+        g.color = Color(0, 0, 0, 200)
+        g.fillRect((img.width - w) / 2, 12, w, 44)
+        g.color = Color.WHITE
+        g.drawString(title, (img.width - w) / 2 + 20, 44)
+        println("$title：" + c.hits.joinToString { "${Zh.toTraditional(data.characters[it.character].name)} HP ${it.hpBefore}→${it.hpAfter} MP ${it.mpBefore}→${it.mpAfter}${if (it.defeated) " 撤退" else ""}" })
+    }
+    // menu：我軍選單（攻擊目標標紅、選單框），跟 App 的 openMenu 一樣的判斷
+    if (mode.startsWith("menu") || mode.startsWith("strategies")) focus?.let { u ->
+        val f = battle.field
+        val uu = ccz.battle.Units.unit(u.slot)
+        val attack = f.fight.targets(uu)
+        val castable = f.cast.menu(uu).filter { f.cast.targets(uu, it).isNotEmpty() }
+        g.color = Color(255, 60, 60, 110)
+        for (t in attack) { val tu = ccz.battle.Units.unit(t); g.fillRect(f.mem.u8(tu + 6) * TILE, f.mem.u8(tu + 7) * TILE, TILE, TILE) }
+        val items = if (mode.startsWith("menu")) listOfNotNull("攻擊".takeIf { attack.isNotEmpty() }, "策略".takeIf { castable.isNotEmpty() }, "待機")
+            else castable.take(9).map { "${Zh.toTraditional(f.cast.name(it))}　MP ${f.strategies.cost(it)}" } + "返回"
+        g.font = Font("WenQuanYi Zen Hei", Font.PLAIN, 24)
+        val bw = maxOf(220, items.maxOf { g.fontMetrics.stringWidth(it) } + 80)
+        var y = (mapImage.height - items.size * 64) / 2
+        for (it in items) {
+            g.color = Color(40, 40, 80, 230)
+            g.fillRoundRect((img.width - bw) / 2, y, bw, 52, 20, 20)
+            g.color = Color.WHITE
+            g.drawString(it, (img.width - bw) / 2 + 40, y + 35)
+            y += 64
+        }
+        println("選單：$items；攻擊目標 ${attack.size}、會的策略 ${f.cast.menu(uu).map { f.cast.name(it) + "(" + f.cast.targets(uu, it).size + ")" }}；MP ${f.mem.u32(uu + 0x14)}")
     }
     args.getOrNull(4)?.takeIf { it.startsWith("dialog:") }?.let { arg ->
         val e = dialogueEvents[arg.removePrefix("dialog:").toInt()]

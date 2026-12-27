@@ -60,7 +60,7 @@ class TurnFlowTest {
         val f = files ?: return
         val data = GameData(f)
         val tables = ClassTables(f)
-        for (stage in listOf(0, 8, 22)) {
+        for (stage in (System.getProperty("ccz.stages") ?: "0,8,22").split(",").map { it.toInt() }) {
             val s = BattleSession(f, data, tables, stage)
             var setup = true
             var combats = 0

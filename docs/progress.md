@@ -88,7 +88,8 @@
      - [x] 2b/2c 研究（城內宿主）：背景／人物圖／投影、互動與營帳按鈕、R_001→R_072 的原因，見 `docs/script.md`「城內場景（v0.7）」
        （含 `ScriptEvent`／`StorySession` 設計建議；0x28 不開出陣按鈕）。未查：尋路避障、走路速度值、0x44EBE8。UI 與引擎未實作。
 3. [ ] 正式出陣畫面（原版 0x45E6B3 的規則：人數上限、強制出場）。
-4. [ ] 存檔（`SV/SV.E5S` 格式逆向，至少能存讀自己的進度）。
+4. [x] 存檔格式與引擎讀寫 `save/SaveFile.kt`（`docs/formats.md`「SV.E5S」）：跟原版存／讀逐 byte 一致，216 個真實存檔讀寫 0 差異。
+   未接：StorySession／App 要在存檔前寫 VM 欄位、讀檔後按計數載劇本；引擎自己的狀態跟原版仍有差（指南緩衝、人物物件表 0x49CF68、VM scene）。
 5. [ ] App：開新遊戲一路玩、存讀檔；出 v0.7.0 APK。
 
 0. [x] 方法 2 的軌跡比對工具，S_000、S_002 scene 0 完全一致（細節見 `docs/script.md`「軌跡比對」、`docs/methodology.md`）。

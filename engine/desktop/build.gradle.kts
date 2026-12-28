@@ -59,3 +59,11 @@ tasks.register<JavaExec>("animShots") {
     jvmArgs("-Djava.awt.headless=true", "-Dfile.encoding=UTF-8", "-Dsun.jnu.encoding=UTF-8")
     environment("LC_ALL", "C.UTF-8")
 }
+
+// 簡轉繁稽核：掃描全部遊戲字串
+tasks.register<JavaExec>("textScan") {
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("ccz.desktop.TextScanKt")
+    jvmArgs("-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dsun.jnu.encoding=UTF-8")
+    environment("LC_ALL", "C.UTF-8")
+}

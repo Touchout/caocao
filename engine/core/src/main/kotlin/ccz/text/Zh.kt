@@ -1,10 +1,10 @@
 package ccz.text
 
 /**
- * 簡體 → 繁體（台灣用字），等同 OpenCC 的 s2twp 設定：
+ * 簡體 → 繁體（台灣用字），OpenCC 的 s2tw 加本專案詞表：
  *  1. CustomPhrases（本專案的修正）+ STPhrases + STCharacters 最長比對
- *  2. TWPhrases 最長比對
- *  3. TWVariantsPhrases + TWVariants 最長比對
+ *  2. TWVariantsPhrases + TWVariants 最長比對
+ *  3. TwFixes（台灣用語、人名、一簡多繁誤轉）最長比對
  * 原文本來就是繁體的字不會被改動。字典取自 OpenCC（Apache 2.0），見 resources/ccz/opencc/NOTICE.txt。
  */
 object Zh {
@@ -45,8 +45,8 @@ object Zh {
     }
 
     private val st by lazy { load("CustomPhrases.txt", "STPhrases.txt", "STCharacters.txt") }
-    private val twPhrases by lazy { load("TWPhrases.txt") }
     private val twVariants by lazy { load("TWVariantsPhrases.txt", "TWVariants.txt") }
+    private val fixes by lazy { load("TwFixes.txt") }
 
-    fun toTraditional(s: String): String = twVariants.convert(twPhrases.convert(st.convert(s)))
+    fun toTraditional(s: String): String = fixes.convert(twVariants.convert(st.convert(s)))
 }

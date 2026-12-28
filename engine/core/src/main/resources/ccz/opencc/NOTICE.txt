@@ -1,3 +1,5 @@
-簡轉繁字典（STCharacters、STPhrases、TWPhrases、TWVariantsPhrases、TWVariants）取自 OpenCC（Apache License 2.0，
-https://github.com/BYVoid/OpenCC），經由 opencc-js 1.4.2（MIT License，見 LICENSE-opencc-js）的資料檔轉成 tab 分隔文字。
-CustomPhrases.txt 是本專案自己的修正詞表（例如「不准」不轉成「不準」）。
+簡轉繁字典（STCharacters、STPhrases、TWVariantsPhrases、TWVariants）取自 OpenCC 1.4.2（Apache License 2.0，
+https://github.com/BYVoid/OpenCC，PyPI sdist 的 data/dictionary/*.txt，去掉註解行；一個字多個寫法時用第一個，
+其餘寫法供簡體檢查用）。
+CustomPhrases.txt（轉換前）與 TwFixes.txt（轉換後：台灣用語、人名、一簡多繁誤轉）是本專案自己的詞表。
+不用 OpenCC 的 TWPhrases（大陸→台灣詞彙），它會誤轉遊戲文字（的士→計程車、對象→物件、發佈→釋出）。

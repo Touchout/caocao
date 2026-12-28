@@ -260,6 +260,12 @@
   簽章不同的新版不能覆蓋安裝；v0.4.2 起固定，之前裝的版本要先解除安裝一次（2026-10-23）。
 - Maven Central 常回 429：Gradle 先走 Google 的 Maven Central 鏡像。VM 沒有 KVM，不能跑 Android 模擬器，
   用 `engine/desktop` 把畫面畫成 PNG 驗證。
+- **簡轉繁（2026-12-28，使用者要求畫面不能有簡體字）**：`text/Zh` = `CustomPhrases` + OpenCC 1.4.2（PyPI sdist
+  的 `data/dictionary`）STPhrases/STCharacters → TWVariants → `TwFixes`（台灣用語、人名、一簡多繁誤轉）。
+  拿掉 OpenCC TWPhrases（會把「敵軍的士氣」轉成「計程車氣」、「對象」→物件、「溢出」→溢位）。
+  稽核：`:desktop:textScan`（103865 個字串：劇本、人名、道具、兵種、策略、關卡、Imsg、exe）與 `ZhCorpusTest`；
+  簡體判定 = STCharacters 裡自己不在繁體寫法的字（台灣標準字形除外）+ Big5 沒有的漢字（白名單）。修後殘留 0
+  （「并州」照台灣寫法保留）。新遊戲檔或新詞出現誤轉時加進 `TwFixes.txt` 並補測試。
 
 ## 已完成
 

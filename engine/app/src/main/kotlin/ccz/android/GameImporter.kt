@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.StatFs
 import androidx.documentfile.provider.DocumentFile
+import ccz.io.GameFiles
 import java.io.File
 import java.io.IOException
 
@@ -28,7 +29,7 @@ class GameImporter(private val context: Context) {
         for (f in root.listFiles()) {
             val name = f.name ?: continue
             when {
-                f.isFile && isRootFile(name) -> plan += f to name
+                f.isFile && isRootFile(name) && !GameFiles.isBlocked(name) -> plan += f to name
                 f.isDirectory && DIRS.any { it.equals(name, ignoreCase = true) } -> collect(f, name, plan)
             }
         }
@@ -85,6 +86,7 @@ class GameImporter(private val context: Context) {
     private fun collect(dir: DocumentFile, path: String, out: MutableList<Pair<DocumentFile, String>>) {
         for (f in dir.listFiles()) {
             val name = f.name ?: continue
+            if (f.isFile && GameFiles.isBlocked(name)) continue // 不匯入（見 GameFiles.BLOCKED）
             if (f.isDirectory) collect(f, "$path/$name", out) else out += f to "$path/$name"
         }
     }

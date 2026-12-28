@@ -18,9 +18,14 @@ object Game {
     fun isInstalled(context: Context): Boolean =
         REQUIRED.all { name -> dir(context).listFiles()?.any { it.name.equals(name, ignoreCase = true) } == true }
 
+    /** 舊版 App 匯入過的封鎖檔（見 GameFiles.isBlocked）直接刪掉，不開啟。 */
+    private fun removeBlocked(root: File) {
+        root.walkTopDown().filter { it.isFile && GameFiles.isBlocked(it.name) }.toList().forEach { it.delete() }
+    }
+
     /** 第一次呼叫會建索引、讀 Data.e5 和 exe 裡的表，請在背景執行緒呼叫。 */
     fun load(context: Context): Pair<GameFiles, GameData> = loaded ?: synchronized(this) {
-        loaded ?: GameFiles(dir(context)).let { f -> (f to GameData(f)).also { loaded = it } }
+        loaded ?: GameFiles(dir(context).also(::removeBlocked)).let { f -> (f to GameData(f)).also { loaded = it } }
     }
 
     /** 重新匯入後要清掉快取。 */

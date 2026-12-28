@@ -60,6 +60,8 @@ def guess_ext(data):
 def export_archives(game, out):
     summary = {}
     for path in sorted(glob.glob(os.path.join(game, "*.e5")) + glob.glob(os.path.join(game, "E5", "*.e5"))):
+        if ls12.is_blocked(path):
+            continue
         with open(path, "rb") as f:
             if not ls12.is_ls(f.read(4)):
                 continue

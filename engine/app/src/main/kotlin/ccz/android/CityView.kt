@@ -10,6 +10,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.view.GestureDetector
 import android.view.MotionEvent
@@ -24,7 +25,7 @@ import ccz.story.StoryEvent
 import kotlin.math.abs
 
 /**
- * 城內畫面（R 劇本）：原版 640×400 背景（E5/Mmap.e5）上畫人物（Pmapobj.e5，48×64），縮放置中。
+ * 城內畫面（R 劇本）：640×400 的佔位背景（原版的 E5/Mmap.e5 不讀，見 [drawBackdrop]）上畫人物（Pmapobj.e5，48×64），縮放置中。
  * 對話點一下往下；等玩家時點人物、按營帳按鈕（出陣／倉庫／買／賣）、存檔。
  */
 @SuppressLint("ViewConstructor")
@@ -201,12 +202,12 @@ class CityView(context: Context, private val game: GameScreen) : View(context) {
 
     private fun drawStage(canvas: Canvas) {
         val bg = scene.background ?: return
-        val image = bg.mmap.takeIf { it >= 0 }?.let { art.decode("E5/Mmap.e5", it, transparent = false) } ?: return
+        if (bg.mmap < 0) return
         canvas.save()
         canvas.clipRect(stage)
         canvas.translate(stage.left, stage.top)
         canvas.scale(stage.width() / 640, stage.height() / 400)
-        canvas.drawBitmap(image, null, RectF(0f, 0f, 640f, 400f), smooth)
+        drawBackdrop(canvas, bg)
         for (a in drawList()) drawActor(canvas, a)
         for ((who, pos) in scene.heads) {
             art.face(story.face(who))?.let {
@@ -225,6 +226,50 @@ class CityView(context: Context, private val game: GameScreen) : View(context) {
             canvas.drawText(s, t.x.toFloat(), t.y + 18f, paint)
         }
         canvas.restore()
+    }
+
+    /**
+     * 佔位背景：原版的城內／劇情大圖都在 E5/Mmap.e5，那個檔混有不當圖片，App 一律不讀。
+     * 城內照 Pmap 的格子畫出可走的地板（人物站的位置看得出來），其他（大地圖、劇情大圖）只有底色和外框。
+     */
+    private fun drawBackdrop(canvas: Canvas, bg: CityState.Background) {
+        paint.style = Paint.Style.FILL
+        paint.color = 0xFF2B2A33.toInt()
+        canvas.drawRect(0f, 0f, 640f, 400f, paint)
+        floor(bg.pmap)?.let {
+            paint.color = 0xFF5A5346.toInt()
+            canvas.drawPath(it, paint)
+        }
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 3f
+        paint.color = 0xFF8C7A4E.toInt()
+        canvas.drawRect(6f, 6f, 634f, 394f, paint)
+        paint.style = Paint.Style.FILL
+    }
+
+    private var floorOf = -1
+    private var floorPath: Path? = null
+
+    /** E5/Pmap.e5[index]：16 bytes 檔頭 + 100×100 個 u16，0xFFFF = 可走。每格是 16×8 的菱形，中心在人物腳下。 */
+    private fun floor(index: Int): Path? {
+        if (index < 0) return null
+        if (index != floorOf) {
+            floorOf = index
+            floorPath = runCatching {
+                val b = art.files.archive("E5/Pmap.e5")[index]
+                Path().apply {
+                    for (y in 0 until 100) for (x in 0 until 100) {
+                        val at = 16 + (y * 100 + x) * 2
+                        if (b[at].toInt() and 0xFF != 0xFF || b[at + 1].toInt() and 0xFF != 0xFF) continue
+                        val cx = 8f * (x - y) + 336
+                        val cy = 4f * (x + y) - 156
+                        if (cx < -8 || cx > 648 || cy < -4 || cy > 404) continue
+                        moveTo(cx - 8, cy); lineTo(cx, cy - 4); lineTo(cx + 8, cy); lineTo(cx, cy + 4); close()
+                    }
+                }
+            }.getOrNull()
+        }
+        return floorPath
     }
 
     private class Draw(val image: Int, val frame: Int, val mirrored: Boolean, val x: Float, val y: Float) {

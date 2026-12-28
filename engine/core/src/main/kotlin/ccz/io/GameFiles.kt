@@ -8,7 +8,7 @@ class GameFiles(val root: File) {
     private val index = HashMap<String, File>()
 
     init {
-        root.walkTopDown().filter { it.isFile }.forEach {
+        root.walkTopDown().filter { it.isFile && !isBlocked(it.name) }.forEach {
             index[it.relativeTo(root).invariantSeparatorsPath.lowercase()] = it
         }
     }
@@ -34,6 +34,14 @@ class GameFiles(val root: File) {
     }
 
     companion object {
+        /**
+         * 完全不讀的檔案（使用者要求）：`E5/Mmap.e5` 混有不當圖片，不開啟、不匯入、不顯示，畫面改用佔位圖。
+         * 索引裡沒有它，所以 [find]／[archive] 都當成檔案不存在。
+         */
+        private val BLOCKED = setOf("mmap.e5")
+
+        fun isBlocked(name: String): Boolean = name.substringAfterLast('/').substringAfterLast('\\').lowercase() in BLOCKED
+
         val GBK: Charset = Charset.forName("GBK")
 
         /** 讀 \0 結尾的 GBK 字串。 */

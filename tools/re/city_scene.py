@@ -1,6 +1,6 @@
-"""城內場景合成（docs/script.md「城內場景」）：用遊戲資料畫出背景 + 人物，檢查座標投影與圖片編號。
+"""城內場景合成（docs/script.md「城內場景」）：在灰底上畫人物，檢查座標投影與圖片編號。
 用法：python3 tools/re/city_scene.py <遊戲目錄> <城內地圖 n> <輸出 png> <R形象,x,y,朝向[,影格]>...
-背景 = Mmap.e5[n + 40]；人物 = Pmapobj.e5[2R]（朝向 2、1 鏡射）／[2R+1]（朝向 0、3 鏡射），每張 48×1280 = 20 格 48×64。
+背景圖（Mmap.e5）封鎖不讀，只畫灰底，<城內地圖 n> 保留不用；人物 = Pmapobj.e5[2R]（朝向 2、1 鏡射）／[2R+1]（朝向 0、3 鏡射），每張 48×1280 = 20 格 48×64。
 """
 import io
 import os
@@ -13,10 +13,9 @@ import ls12  # noqa: E402
 
 
 def main(argv):
-    game, n, out = argv[1], int(argv[2]), argv[3]
-    bg_entries = ls12.read_archive(os.path.join(game, "E5", "Mmap.e5"))
+    game, out = argv[1], argv[3]
     sprites = ls12.read_archive(os.path.join(game, "Pmapobj.e5"))
-    bg = Image.open(io.BytesIO(bg_entries[n + 40][4])).convert("RGBA")
+    bg = Image.new("RGBA", (640, 400), (43, 42, 51, 255))
     actors = [[int(v) for v in a.split(",")] for a in argv[4:]]
     for r, x, y, d, *frame in sorted(actors, key=lambda a: a[1] + a[2]):
         entry, mirror = ((2 * r + 1, False), (2 * r, True), (2 * r, False), (2 * r + 1, True))[d]

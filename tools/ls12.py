@@ -15,6 +15,9 @@ import os
 import struct
 import sys
 
+# 不讀的檔案（使用者要求）：混有不當圖片，任何工具都不開啟、不匯出
+BLOCKED = {"mmap.e5"}
+
 MAGICS = (b"Ls12", b"LS12", b"LS11", b"Ls11")
 
 
@@ -66,12 +69,18 @@ def decompress(data, size, dictionary):
     return bytes(out[:size])
 
 
+def is_blocked(path):
+    return os.path.basename(path).lower() in BLOCKED
+
+
 def is_ls(buf):
     return buf[:4] in MAGICS
 
 
 def read_archive(path):
     """回傳 [(index, raw_size, stored_size, offset, bytes)]。"""
+    if is_blocked(path):
+        raise PermissionError(f"{path}: 封鎖的檔案，不讀取")
     with open(path, "rb") as f:
         buf = f.read()
     if not is_ls(buf):

@@ -24,6 +24,7 @@
 - 每完成一個步驟：更新 `docs/progress.md`（勾選、寫下發現與決策），commit 並 push。不要累積到最後才寫。
 - 新發現的格式寫進 `docs/formats.md`，戰鬥／引擎邏輯寫進 `docs/battle.md`，位址用 VA（image base 0x400000）。
 - 每版 App 出 APK（`out/caocao-<版本>-debug.apk`）傳給使用者實機測試。
+- **每版出 APK 時同步更新 `docs/features.md`**（有／新增／簡化／還沒有、測試重點、下一版預定），隨 APK 一起傳給使用者對照測試。
 
 ## 模型分工與省 token（使用者 2026-12-27 要求，試行中）
 - **Opus（主對話）只做規劃、架構、關鍵推理**：讀原版函式、決定怎麼移植、拆工作、審查結果。

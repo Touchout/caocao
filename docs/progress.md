@@ -205,6 +205,13 @@
 6. [x] app（0.4.3）：回合／階段提示、戰場事件對話在戰場中播放（我軍移動後也會檢查）、「結束回合」進入友軍／敵軍階段、
    勝利／失敗畫面（點一下回選單）。敵軍還不會行動。
 
+## v0.8 戰鬥演出（研究 2026-12-28 完成，引擎／App 未實作）
+
+- [x] 物理攻擊／撤退／升級／回合切換／策略效果的函式、格號、時間表：`docs/battle.md`「戰鬥演出（v0.8 研究）」（含資料結構建議）。
+- [x] Meff／Mcall／8bpp 調色盤格式（`docs/formats.md`）；匯出 `python3 tools/meff.py game/ccz66 out/fx [--units --mcall]`。
+- [x] 時間順序用 `tools/re/trace_anim.py`（Unicorn 跑原版 0x404388／0x4419B6／0x401E5D）驗過。
+- 待確認清單見該節「還沒確認」。
+
 ## v0.4 劇本直譯器（完成）
 
 - [x] 變數系統與 0x77/0x79/0x05/0x0B/0x78/0x76/0x0A 語意（`docs/script.md`）；`EngineMemory`、`VarOps`；
@@ -251,7 +258,8 @@
   - [~] Data.e5 武將／道具欄位：五維、等級、兵種、R 形象已確認，其餘是推測（`out/data_*.json`）
   - [ ] Data.e5 項 2–5（商店？兵種表、地形表、策略）
   - [~] 參數型別碼：武將、物品、地形、能力、比較／運算子、AI 方針、背景模式／地圖編號已確認（`tools/eex_types.json`）
-  - [ ] DT/Meff 策略動畫、Mcall、Pmap、Unit_* 裡的非 BMP 項目
+  - [x] Meff 策略動畫、Mcall、Unit_* 裡的非 BMP 項目（2026-12-28，`docs/formats.md`）；DT 推測未使用
+  - [ ] Pmap
 - [~] 階段 3：遊戲邏輯（`docs/battle.md`）
   - [x] 工具：xref、callgraph、disasm、angr 反編譯（`tools/re/`）
   - [x] 特效名稱表、兵種名稱表（`out/exe_tables.json`）

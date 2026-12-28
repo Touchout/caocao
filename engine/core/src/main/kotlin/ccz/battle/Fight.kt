@@ -25,6 +25,21 @@ class Fight(private val bf: BattleField) {
     private fun percent(a: Long, b: Long) = CombatStats.percent(a, b)
     internal fun gap(s: String) = bf.gapNote(s)
 
+    // ---- 演出紀錄（只讀） ----
+    private var origin = StrikeOrigin.NORMAL
+    private var lastCrit = false
+
+    private fun <T> asOrigin(o: StrikeOrigin, f: () -> T): T {
+        val old = origin
+        origin = o
+        try { return f() } finally { origin = old }
+    }
+
+    private fun hitAfter(before: CueUnit, value: Long = 0): CueHit {
+        val u = unit(before.slot)
+        return CueHit(before, mem.u32(u + 0x10), mem.u16(u + 0x14).toLong(), mem.u8(u + 6), mem.u8(u + 7), 0, value)
+    }
+
     // ---- 戰鬥物件欄位 ----
     private fun attackerSlot() = mem.u8(F)
     private fun targetSlot() = mem.u8(F + 1)
@@ -266,7 +281,7 @@ class Fight(private val bf: BattleField) {
             val us = unit(s)
             mem.setU8(us + 0x23, mem.u8(us + 0x23) + 1)
             val r = counterFirst(x, s)
-            if (r != 0xFF) { if (r != 0) fight(x, s) else fight(s, x) }
+            if (r != 0xFF) asOrigin(StrikeOrigin.SUPPORT) { if (r != 0) fight(x, s) else fight(s, x) }
             if (mem.u32(xu + 0x10) == 0L) break
         }
     }
@@ -289,7 +304,14 @@ class Fight(private val bf: BattleField) {
             mem.setU8(F + 0x608, strikes + 1)
             if (Units.health(mem, unit(a), 8) != 0) break
         }
-        wrapUp()
+        val log = bf.cueLog
+        if (log == null) wrapUp() else {
+            val before = listOf(bf.cueUnit(a), bf.cueUnit(b.takeIf { it != 0xFE } ?: target(0)))
+            val at = log.size
+            wrapUp()
+            log.addAll(at, before.distinctBy { it.slot }.map { hitAfter(it) }.filter { it.hpDelta != 0L }
+                .map { BattleCue.HpChange(it) })
+        }
         growth(0)
         if (mem.u8(0x500E9AL) == 0) counter()
     }
@@ -330,7 +352,24 @@ class Fight(private val bf: BattleField) {
     /** 0x4527FE：0x405DE1 算傷害、0x452907 套用。 */
     private fun strike() {
         computeDamage()
+        val log = bf.cueLog
+        if (log == null) { apply(); return }
+        val attacker = bf.cueUnit(attackerSlot())
+        val targets = ArrayList<Pair<CueUnit, Long>>()
+        var i = 0
+        while (target(i) != 0xFF) { targets += bf.cueUnit(target(i)) to damage(i); i++ }
+        val crit = lastCrit
+        val second = strikes > 0
+        val wide = mem.u8(0x505FF4L) != 0
         apply()
+        log += BattleCue.Strike(attacker, targets.map { hitAfter(it.first, it.second) }, origin, second, crit,
+            mem.u32(unit(attacker.slot) + 0x10), if (wide) explosion(attacker.family) else null)
+    }
+
+    /** 0x40C1C3(A)：A = byte[0x4D2110 + 兵種系]；A < 2 不播；≤ 4 → Meff 58、≤ 6 → 59、7 → 0、其他 24。 */
+    private fun explosion(family: Int): Int? {
+        val a = mem.u8(0x4D2110L + if (family > 39) 0 else family)
+        return when { a < 2 -> null; a <= 4 -> 58; a <= 6 -> 59; a == 7 -> 0; else -> 24 }
     }
 
     /**
@@ -340,6 +379,7 @@ class Fight(private val bf: BattleField) {
      */
     private fun computeDamage() {
         for (i in 0 until 0x74) { mem.setU8(F + 0x84 + i, 0); mem.setU8(F + 0x254 + i, 0) }
+        lastCrit = false
         var i = 0
         while (target(i) != 0xFF) {
             val t = target(i)
@@ -368,6 +408,7 @@ class Fight(private val bf: BattleField) {
                     if (mem.u8(0x500E9AL) != 2 && !critAllowed(tu)) setDamage(i, 0)
                     else setDamage(i, damage(i) + percent(damage(i), (rate.toInt() shr 1).toLong()))
                     mem.setU32(F + 0x604, 1)
+                    lastCrit = true
                 }
             }
             if (strikes > 0 && effects.value(tu, 0x31, 0x41, 1, 1) != 0L) setDamage(i, 0)
@@ -1026,7 +1067,12 @@ class Fight(private val bf: BattleField) {
      * 但兵種要 ≥ 0x80 才會走到（有號比較），實際上不轉職。
      */
     private fun levelUp(cp: Long) {
+        val from = mem.u8(cp + 0x2C)
         levelUp4073F3(cp, 1)
+        bf.cueLog?.let { log ->
+            val s = unitOfChar(cp)
+            if (s != 0xFF) log += BattleCue.LevelUp(bf.cueUnit(s), from, mem.u8(cp + 0x2C))
+        }
         val cls = mem.u8(cp + 0x2B)
         // 原版 `cmp al, 0xff; jg` 是有號比較：兵種 0–0x7F 一律跳出，所以 6.6 實際上不會自動轉職
         if (cls.toByte() > -1) return
@@ -1122,7 +1168,7 @@ class Fight(private val bf: BattleField) {
         mem.setU8(0x501BFAL, ((depth + 1) and 0xff).toInt())
         face(t, a)
         if (effects.value(tu, 0x5F, 0x79, 1, 0) != 0L) gap("0x417941 反擊用策略")
-        fight(t, a)
+        asOrigin(StrikeOrigin.COUNTER) { fight(t, a) }
     }
 
     /** 0x426B33 == 0：HP > 0 而且沒有健康狀態第 2 組。 */

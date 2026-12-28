@@ -41,6 +41,13 @@
 - Wine 可以用 `game/SV/` 的存檔直接進城內／戰場（複製成 `SV001.E5S` 到 Wine 複本的 `SV/`，標題第 2 顆按鈕讀檔）。
 - 未確認：傷害數字用的字型、存檔畫面、`U_select` 14／19–21／25–29、`Mark.e5`。
 
+## v0.8 戰鬥演出（2026-12-28）
+
+- [x] core 依序明細（`Cues.kt`）、時間軸（`anim/`）、App `BattleView` 播放（點一下跳過，預設原版時間）、桌面 `animShots`。
+  `:core:test` 45 個（新增 `CueTest`），2 個已知缺口失敗（AttackTest／StrategyTest，改動前後輸出相同）、TurnFlowTest 戰鬥統計相同。
+  `:app:assembleDebug` 通過；**沒在 Android 裝置／模擬器上跑過**，沒出 APK 給使用者（v0.8 不實測）。
+- 推測與簡化見 `docs/battle.md`「戰鬥演出」→「實作（v0.8）」。
+
 ## token 用量（`tools/token_usage.py`，依模型）
 
 | 範圍 | 模型 | 呼叫 | 輸出 | 快取讀 | 快取寫 | 等效輸入* |

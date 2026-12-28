@@ -742,7 +742,10 @@ class BattleField(
      */
     private fun remove(slot: Int, vanish: Boolean, flag: Int) {
         val u = unit(slot)
-        if (mem.u8(u + 0x0C) == 2) removeFromMap(slot, vanish)
+        if (mem.u8(u + 0x0C) == 2) {
+            cueLog?.add(BattleCue.Retreat(cueUnit(slot), if (vanish) 1 else if (flag != 0 || mem.u32(u) == 0L) 2 else 0))
+            removeFromMap(slot, vanish)
+        }
         mem.setU8(u + 0x0D, mem.u8(u + 0x0D) and 0x80.inv())
     }
 
@@ -756,6 +759,26 @@ class BattleField(
             s != null -> removeFromMap(s, false)
             mem.u8(unit(0) + 0x0C) == 2 -> removeFromMap(0, false)
         }
+    }
+
+    /** 演出紀錄（null = 不記）；[beginCues] 開始、[takeCues] 取走。 */
+    var cueLog: ArrayList<BattleCue>? = null
+        private set
+
+    fun beginCues() { cueLog = ArrayList() }
+
+    fun takeCues(): List<BattleCue> = (cueLog ?: emptyList<BattleCue>()).also { cueLog = null }
+
+    /** 單位目前的樣子（只讀）。 */
+    fun cueUnit(slot: Int): CueUnit {
+        val u = unit(slot)
+        val ch = mem.u32(u).toInt()
+        val cp = Characters.addr(mem, ch)
+        return CueUnit(
+            slot, ch, mem.u8(cp + 0x2B), mem.u8(u + 5).let { if (it <= 1) it else 2 }, mem.u8(u + 6), mem.u8(u + 7),
+            mem.u8(u + 0x0F), mem.u32(u + 0x10), Equipment.maxHp(mem, ch), mem.u16(u + 0x14).toLong(),
+            Equipment.maxMp(mem, ch), strategies.group(cp),
+        )
     }
 
     /** 地圖上單位的 (武將, HP, MP)，依格號：攻擊前記下，給畫面算傷害。 */
@@ -781,12 +804,14 @@ class BattleField(
         }
         val name = if (strategy == 0xFF) "" else cast.name(strategy)
         return ccz.script.ScriptEvent.Combat(mem.u32(u).toInt(), strategy, name, hits)
+            .copy(cues = takeCues())
     }
 
     /** 玩家操作的攻擊（0x43DADA）：執行、撤退處理（0x40502B），回傳畫面用的結果。 */
     fun playerAttack(slot: Int, target: Int): ccz.script.ScriptEvent.Combat {
         val u = unit(slot)
         val before = snapshot()
+        beginCues()
         fight.playerAttack(u, target)
         val gone = removeDefeated()
         return combatResult(u, 0xFF, before, gone)
@@ -796,6 +821,7 @@ class BattleField(
     fun playerCast(slot: Int, strategy: Int, target: Int): ccz.script.ScriptEvent.Combat {
         val u = unit(slot)
         val before = snapshot()
+        beginCues()
         cast.cast(u, strategy, target)
         val gone = removeDefeated()
         return combatResult(u, strategy, before, gone)
@@ -806,7 +832,11 @@ class BattleField(
         val out = ArrayList<Int>()
         for (s in 0 until SLOTS) {
             val u = unit(s)
-            if (mem.u8(u + 0x0C) == 2 && mem.u32(u + 0x10) == 0L) { removeFromMap(s, false); out += s }
+            if (mem.u8(u + 0x0C) == 2 && mem.u32(u + 0x10) == 0L) {
+                // 0x40502B 呼叫 0x441744(0, 0)：一般撤退；武將 0（曹操）用主將演出
+                cueLog?.add(BattleCue.Retreat(cueUnit(s), if (mem.u32(u) == 0L) 2 else 0))
+                removeFromMap(s, false); out += s
+            }
         }
         return out
     }

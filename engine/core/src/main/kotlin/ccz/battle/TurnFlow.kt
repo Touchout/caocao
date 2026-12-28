@@ -51,7 +51,7 @@ class TurnFlow(
     /** 0x44ED7F：回合提示、行動方 0、檢查事件（第一回合兩次）、我軍與友軍的回合開始處理、我軍操作、電腦方。 */
     private suspend fun SequenceScope<Step>.oneTurn() {
         turnBanner(clear = !resume)
-        yield(Step.Show(ScriptEvent.TurnStart(turn + 1, 0)))    // 0x44AC28(回合 + 1, 0, 接續, 0)
+        yield(Step.Show(ScriptEvent.TurnStart(turn + 1, 0, turn + 1 >= mem.u8(BATTLE + 3))))    // 0x44AC28(回合 + 1, 0, 接續, 0)
         if (!resume) {
             mem.setU8(BATTLE + 0x10, 0)
             yield(Step.Events)
@@ -82,7 +82,7 @@ class TurnFlow(
             if (result != 0) break
             if (k == 1) {
                 turnBanner(clear = true)
-                yield(Step.Show(ScriptEvent.TurnStart(turn + 1, 2)))    // 0x44AC28(回合 + 1, 1, 0, 2)
+                yield(Step.Show(ScriptEvent.TurnStart(turn + 1, 2, turn + 1 >= mem.u8(BATTLE + 3))))    // 0x44AC28(回合 + 1, 1, 0, 2)
                 mem.setU8(BATTLE + 0x10, 2)
                 yield(Step.Events)
                 if (result != 0) break
@@ -109,14 +109,20 @@ class TurnFlow(
                             val fx = mem.u8(u + 6)
                             val fy = mem.u8(u + 7)
                             val before = bf.snapshot()
+                            bf.beginCues()
                             val action = bf.ai.act(u)
                             mem.setU16(0x500E9AL, 0)
+                            val cues = bf.takeCues()
                             if (fx != mem.u8(u + 6) || fy != mem.u8(u + 7))
                                 yield(Step.Show(ScriptEvent.Moved(mem.u16(u), fx, fy, mem.u8(u + 6), mem.u8(u + 7), bf.ai.walked.toList())))
-                            combat = if (action == null || action.target == 0xFF) null else bf.combatResult(u, action.strategy, before, emptyList())
+                            combat = if (action == null || action.target == 0xFF) null else bf.combatResult(u, action.strategy, before, emptyList()).copy(cues = cues)
                             if (mem.u8(u + 0x0D) and 2 != 0) gap("0x45B609 行動後的記錄")
                         }
+                        bf.beginCues()
                         val gone = bf.removeDefeated()                                         // 0x42BC14 → 0x40502B
+                        val retreats = bf.takeCues()
+                        if (combat != null) combat = combat.copy(cues = combat.cues + retreats)
+                        else if (retreats.isNotEmpty()) yield(Step.Show(ScriptEvent.Animate(retreats)))
                         if (combat != null) yield(Step.Show(combat.copy(hits = combat.hits.map { h ->
                             h.copy(defeated = gone.any { mem.u32(Units.unit(it)) == h.character.toLong() })
                         })))

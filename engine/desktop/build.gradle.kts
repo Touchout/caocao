@@ -51,3 +51,11 @@ tasks.register<JavaExec>("makeSave") {
     jvmArgs("-Dfile.encoding=UTF-8", "-Dsun.jnu.encoding=UTF-8")
     environment("LC_ALL", "C.UTF-8")
 }
+
+// 戰鬥演出的關鍵幀截圖與逐格 PNG
+tasks.register<JavaExec>("animShots") {
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("ccz.desktop.AnimShotsKt")
+    jvmArgs("-Djava.awt.headless=true", "-Dfile.encoding=UTF-8", "-Dsun.jnu.encoding=UTF-8")
+    environment("LC_ALL", "C.UTF-8")
+}

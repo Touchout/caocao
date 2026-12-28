@@ -14,6 +14,7 @@
 ./gradlew :app:assembleDebug                        # → app/build/outputs/apk/debug/app-debug.apk
 ./gradlew :core:test -Pgame=<遊戲目錄>                # 有遊戲檔時會跑整合測試（249 個劇本全部解析等）
 ./gradlew :desktop:run --args="<遊戲目錄> 2 out.png 119"   # S_002 戰場預覽，顯示 119 號武將的資料
+./gradlew :desktop:animShots --args="<遊戲目錄> <截圖目錄> <逐格目錄> 3"   # 戰鬥演出關鍵幀
 ```
 
 遊戲目錄路徑或檔名有中文時，JVM 要用 UTF-8 locale（`LC_ALL=C.UTF-8`）；路徑本身最好用 ASCII（可以建符號連結）。

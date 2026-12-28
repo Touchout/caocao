@@ -857,7 +857,7 @@ S = S形象表[武將]（0x501000，u16 × 1024；劇本 0x75 S特殊形象指�
 |---|---|---|---|
 | 0 | 一般（含 0x53 旗標 0） | 捲到單位、SE16；消失／出現交替：畫 3、不畫 3，×2 | 12 tick |
 | 1 | 劇本 0x31 武将消失 | SE06；站立朝南（mov 6）4 tick；SE17；spc 0 高度 48 → 4 每 tick 減 4（下沉） | 16 tick |
-| 2 | 武將 0（曹操）或 0x53 旗標 ≠ 0 | 虛弱姿勢閃爍加速：(5+5)×2、(3+3)×4、(1+1)×6；SE22；mov 9 白色疊色 0→100% 共 11 tick；淡出（0x401C61） | 48 tick＋淡出 |
+| 2 | 武將 0（曹操）或 0x53 旗標 ≠ 0 | 虛弱姿勢閃爍加速：(3+3)×4、(1+1)×6（`trace_anim.py` 重跑確認，之前寫的 (5+5)×2 不對）；SE22；mov 9 白色疊色 0→100% 共 11 tick；淡出（0x401C61） | 48 tick＋淡出 |
 
 「擊破敵人」本身沒有另外的爆炸效果。0x4212F1 是瀕死反擊，不是陣亡動畫。
 
@@ -944,6 +944,19 @@ data class TargetResult(val unit: Int, val hpBefore: Int, val hpDelta: Int, val 
 
 現在的 `ScriptEvent.Combat` 只有結果；要播演出需要在 `Fight`／`Cast` 依順序吐出每一擊（含反擊、連擊、援護）的
 (攻方, 目標清單, 暴擊, 每目標傷害, 擊前 HP)，朝向用轉向後的值。
+
+### 實作（v0.8）
+
+- **紀錄** `battle/Cues.kt`：`Fight`（每次 0x452907 一筆 `Strike`：攻方、目標、反擊／援護、連擊、暴擊、格擋、擊前後 HP/MP、位置）、
+  `Cast`（每次 0x4251BD 一筆 `Cast`：Meff／Mcall、效果碼、數值）、收尾的 `HpChange`、`LevelUp`、`Retreat`。只讀記憶體、不擲亂數；
+  放在 `ScriptEvent.Combat.cues`，劇本 0x31／0x53 移除單位另有 `ScriptEvent.Animate`。`CueTest` 檢查明細跟最後 HP 一致。
+- **時間軸** `anim/BattleAnim.kt`（App、桌面預覽共用）：一格 = 1 tick。素材 `anim/AnimAssets.kt` 執行時讀玩家資料檔
+  （Unit_mov／atk／spc 含 8bpp 原始項目、Meff.e5、McallNN.e5、調色盤 0x4CB1C0）。
+- 推測值：擦入／擦出各 5 tick（250 ms）、主效果後反應停 12 tick、升級訊息 24 tick 自動消失（原版推測要點擊）、主將淡出 8 tick。
+- 簡化／沒做：電腦方攻擊前的攻擊範圍閃示（只做游標 4 tick）、暴擊台詞、音效、召喚前的八陣圖八段、天氣橫幅、經驗條、
+  原版 HP 視窗版面（自畫簡化版）、撤退台詞。數字保留往上浮一點（原版不動）。
+  敵軍回合提示照 0x44AC28 只有「敵軍階段」，沒有第 N 回合。Meff 第二組圖不畫。
+- 預覽：`./gradlew :desktop:animShots --args="<遊戲> <截圖目錄> <逐格目錄> 3"` → `out/shots/v080-*.png`、GIF 用 ffmpeg 合。
 
 ### 還沒確認
 

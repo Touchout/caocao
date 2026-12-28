@@ -261,12 +261,12 @@ class BattleSession(
             // 隐藏武将出现（模式, 武將, 格）：0x414ADC
             0x4C -> f?.appear(p[0].value, p[1].value, p[2].value)
             // 武将消失（模式, 武將, x0, y0, x1, y1, 陣營）：0x413522；不在戰場時原版走 0x406640（還沒移植）
-            0x31 -> if (f != null) f.disappear(p[0].value, p[1].value, IntArray(4) { p[2 + it].value }, p[6].value)
+            0x31 -> if (f != null) animated(f) { f.disappear(p[0].value, p[1].value, IntArray(4) { p[2 + it].value }, p[6].value) }
                 else vm.gaps.merge("0x31 不在戰場時（0x406640）", 1, Int::plus)
             // 武将方针变更：0x4146D4
             0x4E -> f?.changeAi(IntArray(11) { p[it].value })
             // 战场撤退（模式, 武將, x0, y0, x1, y1, 陣營, 旗標）：0x41569E
-            0x53 -> f?.retreat(p[0].value, p[1].value, IntArray(4) { p[2 + it].value }, p[6].value, p[7].value)
+            0x53 -> if (f != null) animated(f) { f.retreat(p[0].value, p[1].value, IntArray(4) { p[2 + it].value }, p[6].value, p[7].value) }
             // 武将状态变更：0x415551
             0x4D -> if (f != null) f.changeStatus(IntArray(13) { p[it].value })
             // 認得但原型還不處理的：绘图、CD音轨、音效、信息传送、菜单处理、
@@ -306,6 +306,14 @@ class BattleSession(
         mem.setU8(0x496E21L, (p[8] and 0xffff).let { if (it == 0xFFFF) 0 else it } and 0xff)
         mem.setU8(0x496E22L, (p[9] and 0xffff).let { if (it == 0xFFFF) 0 else it } and 0xff)
         mem.setU16(0x505F64L, 0xFFFFL)
+    }
+
+    /** 執行會移除單位的劇本操作，把撤退演出排進事件。 */
+    private fun animated(f: BattleField, op: () -> Unit) {
+        f.beginCues()
+        op()
+        val c = f.takeCues()
+        if (c.isNotEmpty()) events += ScriptEvent.Animate(c)
     }
 
     override fun test(ins: Instr, vm: ScriptVM): Boolean {

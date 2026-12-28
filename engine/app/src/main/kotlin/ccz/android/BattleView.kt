@@ -13,11 +13,17 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
+import android.os.SystemClock
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.animation.LinearInterpolator
+import ccz.anim.AnimAssets
+import ccz.anim.AnimFrame
+import ccz.anim.Animation
+import ccz.anim.BattleAnim
+import ccz.anim.UnitSheet
 import ccz.battle.Battle
 import ccz.battle.BattleSession
 import ccz.battle.BattleSetup
@@ -54,6 +60,9 @@ class BattleView(
     private val camera = Matrix()
     private val inverse = Matrix()
     private val sprites = HashMap<Pair<Int, Sprites.Frame>, Bitmap?>()
+    private val assets by lazy { AnimAssets(art.files, session.mem) }
+    private val painter by lazy { AnimPainter(assets) }
+    private val anim by lazy { BattleAnim(session.mem, session.data, assets, session.battle?.imageOverrides ?: emptyMap()) }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val grey = Paint().apply { colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) }); alpha = 200 }
     private val overlay = ScriptOverlay(session.data) { art.face(session.face(it)) }
@@ -98,7 +107,9 @@ class BattleView(
         }
 
         override fun onSingleTapUp(e: MotionEvent): Boolean {
-            if (walking != null || busy || popups.isNotEmpty()) return true
+            // 演出中點一下 = 跳過
+            if (playing != null) { finishAnimation(); return true }
+            if (walking != null || busy) return true
             if (scripting) tapScript(e.x, e.y) else tapBattle(e.x, e.y)
             return true
         }
@@ -161,12 +172,11 @@ class BattleView(
                 else advance()
             }
             is ScriptEvent.Combat -> showCombat(e)
+            is ScriptEvent.Animate -> play(anim.build(e.cues)) { advance() }
             is ScriptEvent.TurnStart -> {
+                event = null
                 scripting = true
-                event = ScriptEvent.Message("第 ${e.turn} 回合　" + (if (e.side == 0) "我軍" else "敵軍") + "階段", 0)
-                invalidate()
-                val shown = event
-                postDelayed({ if (event === shown && !busy) advance() }, BANNER_MS)
+                play(anim.turnBanner(e.turn, e.side, e.last)) { advance() }
             }
             ScriptEvent.PlayerPhase -> {
                 select(null)
@@ -357,67 +367,70 @@ class BattleView(
         advance()
     }
 
-    /** 攻擊／策略的結果：上方顯示「誰 用了什麼」，每個目標頭上飄傷害（紅）、回復（綠）、MP（藍）、撤退。 */
-    private fun showCombat(e: ScriptEvent.Combat, done: () -> Unit = { advance() }) {
-        val who = Game.tw(data.characters.getOrNull(e.attacker)?.name ?: "")
-        banner = if (e.strategy == 0xFF) "$who 攻擊" else "$who 使用「${Game.tw(e.strategyName)}」"
-        val list = ArrayList<Popup>()
-        for (h in e.hits) {
-            val lines = ArrayList<Pair<String, Int>>()
-            val dh = h.hpAfter - h.hpBefore
-            val dm = h.mpAfter - h.mpBefore
-            val self = h.character == e.attacker
-            if (dh < 0) lines += "-${-dh}" to Color.rgb(255, 80, 80)
-            if (dh > 0) lines += "+$dh" to Color.rgb(90, 230, 110)
-            if (dm != 0L && !(self && dm < 0 && dh == 0L)) lines += "MP ${if (dm > 0) "+" else ""}$dm" to Color.rgb(110, 170, 255)
-            if (h.defeated) lines += "撤退" to Color.rgb(255, 220, 120)
-            lines.forEachIndexed { i, (t, c) -> list += Popup(h.x, h.y, i, t, c) }
-        }
-        popups = list
-        ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = COMBAT_MS
-            addUpdateListener { popupT = it.animatedValue as Float; invalidate() }
-            addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: android.animation.Animator) {
-                    popups = emptyList()
-                    banner = null
-                    done()
-                    invalidate()
-                }
-            })
-            start()
+    /** 攻擊／策略的結果：照原版時間播演出（docs/battle.md「戰鬥演出」）。 */
+    private fun showCombat(e: ScriptEvent.Combat, done: () -> Unit = { advance() }) = play(anim.build(e.cues), done)
+
+    // ---------- 演出播放（1 格 = 50 ms） ----------
+
+    private var playing: Animation? = null
+    private var frameIndex = 0
+    private var playStart = 0L
+    private var playDone: (() -> Unit)? = null
+
+    private val frame: AnimFrame? get() = playing?.frames?.getOrNull(frameIndex)
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            val a = playing ?: return
+            frameIndex = ((SystemClock.uptimeMillis() - playStart) / BattleAnim.TICK_MS).toInt()
+            if (frameIndex >= a.frames.size) { finishAnimation(); return }
+            invalidate()
+            postOnAnimation(this)
         }
     }
 
-    private data class Popup(val x: Int, val y: Int, val line: Int, val text: String, val color: Int)
-    private var popups: List<Popup> = emptyList()
-    private var popupT = 0f
-    private var banner: String? = null
-    private val popupText = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = TILE * 0.42f; isFakeBoldText = true; textAlign = Paint.Align.CENTER }
-
-    private fun drawPopups(canvas: Canvas) {
-        for (p in popups) {
-            val cx = (p.x + 0.5f) * TILE
-            val cy = p.y * TILE + TILE * 0.35f - popupT * TILE * 0.5f + p.line * popupText.textSize
-            popupText.style = Paint.Style.STROKE
-            popupText.strokeWidth = 5f
-            popupText.color = Color.BLACK
-            canvas.drawText(p.text, cx, cy, popupText)
-            popupText.style = Paint.Style.FILL
-            popupText.color = p.color
-            canvas.drawText(p.text, cx, cy, popupText)
-        }
+    private fun play(a: Animation, done: () -> Unit) {
+        if (a.frames.isEmpty()) { done(); invalidate(); return }
+        playing = a
+        playDone = done
+        frameIndex = 0
+        playStart = SystemClock.uptimeMillis()
+        a.frames.firstNotNullOfOrNull { f -> f.units.firstOrNull { it.sheet != UnitSheet.MOV } }?.let { panTo(it.px, it.py) }
+        postOnAnimation(ticker)
+        invalidate()
     }
 
-    private fun drawBanner(canvas: Canvas) {
-        val t = banner ?: return
+    private fun finishAnimation() {
+        if (playing == null) return
+        removeCallbacks(ticker)
+        playing = null
+        val done = playDone
+        playDone = null
+        done?.invoke()
+        invalidate()
+    }
+
+    /** 演出的格子在畫面外時把鏡頭移過去。 */
+    private fun panTo(px: Int, py: Int) {
+        val p = floatArrayOf(px + TILE / 2f, py + TILE / 2f)
+        camera.mapPoints(p)
+        val margin = minOf(width, height) * 0.15f
+        if (p[0] < margin || p[0] > width - margin || p[1] < margin || p[1] > height - margin)
+            camera.postTranslate(width / 2f - p[0], height / 2f - p[1])
+    }
+
+    /** 上方的「誰 攻擊」、下方的策略名／升級訊息。 */
+    private fun drawCaptions(canvas: Canvas, f: AnimFrame) {
         val lineH = text.textSize * 1.3f
-        val top = topInset() + 12f
-        paint.style = Paint.Style.FILL
-        paint.color = Color.argb(200, 0, 0, 0)
-        val w = text.measureText(t) + 48f
-        canvas.drawRect((width - w) / 2, top, (width + w) / 2, top + lineH + 16f, paint)
-        canvas.drawText(t, (width - w) / 2 + 24f, top + lineH, text)
+        fun box(t: String, top: Float) {
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb(200, 0, 0, 0)
+            val w = text.measureText(t) + 48f
+            canvas.drawRect((width - w) / 2, top, (width + w) / 2, top + lineH + 16f, paint)
+            canvas.drawText(t, (width - w) / 2 + 24f, top + lineH, text)
+        }
+        f.title?.let { box(it, topInset() + 12f) }
+        f.message?.let { box(it, height - lineH - 48f) }
     }
 
     private fun animateWalk(unit: BattleUnit, path: List<Pair<Int, Int>>, done: () -> Unit) {
@@ -472,8 +485,11 @@ class BattleView(
         val b = battle
         val img = mapImage
         if (b != null && img != null) drawField(canvas, b, img)
-        if (banner != null) drawBanner(canvas)
-        else if (scripting) drawScript(canvas) else drawHud(canvas)
+        val f = frame
+        if (f != null) {
+            f.banner?.let { painter.banner(canvas, it, width, height) }
+            drawCaptions(canvas, f)
+        } else if (scripting) drawScript(canvas) else drawHud(canvas)
     }
 
     private fun drawField(canvas: Canvas, b: Battle, img: Bitmap) {
@@ -496,15 +512,26 @@ class BattleView(
         }
 
         val walk = walking
+        val playingSlots = playing?.slots ?: emptySet()
         for (u in b.units) {
-            if (u.hidden || (walk != null && walk.first === u)) continue
+            if (u.hidden || u.slot in playingSlots || (walk != null && walk.first === u)) continue
             val bmp = sprite(b, u, Sprites.standFrame(u.direction)) ?: continue
             val p = if (u.side == Side.PLAYER && u.moved) grey else paint.apply { alpha = 255 }
             canvas.drawBitmap(bmp, (u.x * TILE).toFloat(), (u.y * TILE).toFloat(), p)
-            drawSideBar(canvas, u, u.x * TILE.toFloat(), u.y * TILE.toFloat())
+            drawSideBar(canvas, u.side, u.x * TILE.toFloat(), u.y * TILE.toFloat())
         }
         walk?.let { (u, path, t) -> drawWalking(canvas, b, u, path, t) }
-        drawPopups(canvas)
+        frame?.let { f ->
+            for (s in f.units) {
+                painter.sprite(canvas, s)
+                if (s.alpha == 100) drawSideBar(canvas, Side.entries[s.side], s.px.toFloat(), s.py.toFloat())
+            }
+            camera.invert(inverse)
+            val c = floatArrayOf(width / 2f, height / 2f)
+            inverse.mapPoints(c)
+            painter.effects(canvas, f.effects, c[0], c[1])
+            painter.overlays(canvas, f, img.width)
+        }
 
         cursor?.let { (x, y) ->
             paint.style = Paint.Style.STROKE
@@ -524,12 +551,12 @@ class BattleView(
         val x = (ax + (bx - ax) * f) * TILE
         val y = (ay + (by - ay) * f) * TILE
         sprite(b, u, Sprites.walkFrame(d, (t * 4).toInt()))?.let { canvas.drawBitmap(it, x, y, null) }
-        drawSideBar(canvas, u, x, y)
+        drawSideBar(canvas, u.side, x, y)
     }
 
-    private fun drawSideBar(canvas: Canvas, u: BattleUnit, x: Float, y: Float) {
+    private fun drawSideBar(canvas: Canvas, side: Side, x: Float, y: Float) {
         paint.style = Paint.Style.FILL
-        paint.color = SIDE_COLORS.getValue(u.side)
+        paint.color = SIDE_COLORS.getValue(side)
         canvas.drawRect(x + 2f, y + TILE - 6f, x + TILE - 2f, y + TILE - 2f, paint)
     }
 
@@ -578,21 +605,14 @@ class BattleView(
     private fun sprite(b: Battle, u: BattleUnit, frame: Sprites.Frame): Bitmap? {
         val index = BattleSetup.spriteIndex(data, u.character, u.unitClass, u.side, b.imageOverrides)
         return sprites.getOrPut(index to frame) {
-            runCatching {
-                val strip = art.files.archive("Unit_mov.e5")[index]
-                val full = BitmapFactory.decodeByteArray(strip, 0, strip.size)
-                val m = Matrix().apply { if (frame.mirror) setScale(-1f, 1f) }
-                Art.keyOut(Bitmap.createBitmap(full, 0, frame.index * TILE, TILE, TILE, m, false))
-            }.getOrNull()
+            val strip = painter.unit(UnitSheet.MOV, index) ?: return@getOrPut null
+            val m = Matrix().apply { if (frame.mirror) setScale(-1f, 1f) }
+            Bitmap.createBitmap(strip, 0, frame.index * TILE, TILE, TILE, m, false)
         }
     }
 
     companion object {
         private const val MS_PER_TILE = 140L
-        /** 回合提示自動消失的時間。 */
-        private const val BANNER_MS = 1200L
-        /** 攻擊結果顯示的時間。 */
-        private const val COMBAT_MS = 1100L
         private val SIDE_COLORS = mapOf(
             Side.PLAYER to Color.rgb(230, 60, 60),
             Side.ALLY to Color.rgb(240, 170, 40),

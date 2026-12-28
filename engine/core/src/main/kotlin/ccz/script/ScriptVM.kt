@@ -28,10 +28,15 @@ sealed interface ScriptEvent {
      * 攻擊或策略的結果（電腦方行動、之後的玩家操作）：狀態已經更新，畫面顯示傷害／回復數字。
      * [strategy] 0xFF = 物理攻擊；[strategyName] 原始資料的名稱（GBK 解碼，顯示前轉繁體）。
      */
-    data class Combat(val attacker: Int, val strategy: Int, val strategyName: String, val hits: List<CombatHit>) : ScriptEvent
+    data class Combat(val attacker: Int, val strategy: Int, val strategyName: String, val hits: List<CombatHit>,
+                      /** 依序的演出明細（每一擊、策略效果、升級、撤退）。 */
+                      val cues: List<ccz.battle.BattleCue> = emptyList()) : ScriptEvent
+
+    /** 攻擊／策略以外的演出（劇本的消失、撤退）。狀態已經更新。 */
+    data class Animate(val cues: List<ccz.battle.BattleCue>) : ScriptEvent
 
     /** 回合／階段開始的提示（原版 0x44AC28）：turn 從 1 起，side 0 = 我軍、2 = 敵軍。 */
-    data class TurnStart(val turn: Int, val side: Int) : ScriptEvent
+    data class TurnStart(val turn: Int, val side: Int, val last: Boolean = false) : ScriptEvent
 
     /** 輪到玩家操作（原版 0x44E0D9）：操作完呼叫 BattleSession.endPlayerPhase，每個單位行動後呼叫 afterAction。 */
     data object PlayerPhase : ScriptEvent

@@ -576,7 +576,28 @@ class Cast(private val bf: BattleField) {
             if (bf.rng.chance(0x19)) Unit                                          // 0x40EAB4：追擊後的畫面效果
         }
         if (mem.u8(0x501A75L) == 0 && !(cls == 0x1A && kind(s) == 0x19) && mem.u8(0x500E9BL) != 1) faceCaster()
-        applyAll()
+        val log = bf.cueLog
+        if (log == null) applyAll() else {
+            val caster = bf.cueUnit(casterSlot())
+            val before = HashMap<Int, CueUnit>()
+            var i = 0
+            while (target(i) != 0xFF) { before[target(i)] = bf.cueUnit(target(i)); i++ }
+            val critical = mem.u8(C + 3) != 0
+            applyAll()
+            val hits = ArrayList<CueHit>()
+            i = 0
+            while (target(i) != 0xFF) {
+                val t = target(i)
+                val u = unit(t)
+                hits += CueHit(before.getValue(t), mem.u32(u + 0x10), mem.u16(u + 0x14).toLong(), mem.u8(u + 6), mem.u8(u + 7),
+                    mem.u8(C + 0x401 + i), signed(damage(i)))
+                i++
+            }
+            val fx = mem.u8(0x4D19F0L + s)
+            log += BattleCue.Cast(caster, s, name(s), cls, kind(s),
+                if (fx == 0xFF) null else mem.u8(0x4D1960L + s),
+                if (fx in 100..254) fx % 100 else null, critical, hits)
+        }
         mem.setU32(C + 0x550, 1)
     }
 
@@ -767,7 +788,17 @@ class Cast(private val bf: BattleField) {
         if (mem.u32(C + 0x550) != 0L) {
             val cu = casterUnit()
             val cp = casterChar()
-            if (mem.u8(cu + 0x0C) == 2) mp(cu, cp)
+            if (mem.u8(cu + 0x0C) == 2) {
+                val log = bf.cueLog
+                if (log == null) mp(cu, cp) else {
+                    val before = bf.cueUnit(casterSlot())
+                    val at = log.size
+                    mp(cu, cp)
+                    val hp = mem.u32(cu + 0x10)
+                    if (hp != before.hp) log.add(at, BattleCue.HpChange(
+                        CueHit(before, hp, mem.u16(cu + 0x14).toLong(), before.x, before.y)))
+                }
+            }
         }
         mem.setU32(0x500C42L, 0)
         mem.setU8(0x500C46L, 0)

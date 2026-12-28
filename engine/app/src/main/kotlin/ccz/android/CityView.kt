@@ -31,7 +31,8 @@ import kotlin.math.abs
 class CityView(context: Context, private val game: GameScreen) : View(context) {
     private val story get() = game.story
     private val art = game.art
-    private val overlay = ScriptOverlay(story.data) { art.face(story.face(it)) }
+    private val kit = game.kit
+    private val overlay = ScriptOverlay(story.data, kit) { art.face(story.face(it)) }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val pixel = Paint().apply { isFilterBitmap = false }
     private val smooth = Paint().apply { isFilterBitmap = true }
@@ -50,7 +51,7 @@ class CityView(context: Context, private val game: GameScreen) : View(context) {
     private var walks: List<Walk> = emptyList()
     private var walkProgress = 0f
     private var walking: ValueAnimator? = null
-    private var buttons: List<Pair<String, RectF>> = emptyList()
+    private var buttons: List<Pair<CampArt, RectF>> = emptyList()
     /** 背景在畫面上的位置。 */
     private val stage = RectF()
 
@@ -172,11 +173,11 @@ class CityView(context: Context, private val game: GameScreen) : View(context) {
         advance()
     }
 
-    private fun press(label: String) {
-        when (label) {
-            SORTIE -> game.openSortie()
-            SAVE -> game.openSave()
-            else -> Toast.makeText(context, "「$label」尚未開放", Toast.LENGTH_SHORT).show()
+    private fun press(button: CampArt) {
+        when (button) {
+            CampArt.SORTIE -> game.openSortie()
+            CampArt.SAVE -> game.openSave()
+            else -> Toast.makeText(context, "「${if (button == CampArt.EQUIP) "裝備" else if (button == CampArt.BUY) "買進" else "賣出"}」尚未開放", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -194,7 +195,7 @@ class CityView(context: Context, private val game: GameScreen) : View(context) {
     override fun onDraw(canvas: Canvas) {
         buttons = emptyList()
         if (!scene.blackout) drawStage(canvas)
-        event?.let { overlay.draw(canvas, it, width, height) }
+        event?.let { e -> overlay.draw(canvas, e, width, height, stage, ::dialogueOnTop, topInset()) }
         if (idle != null) drawButtons(canvas)
     }
 
@@ -263,26 +264,37 @@ class CityView(context: Context, private val game: GameScreen) : View(context) {
         canvas.restore()
     }
 
+    /** 原版 0x42D5B0：說話的人在畫面下半部時，對話框放上面。 */
+    private fun dialogueOnTop(speaker: Int?): Boolean =
+        scene.actors.firstOrNull { it.who == speaker }?.let { it.screenY + 32 > 200 } ?: false
+
+    /** 營帳按鈕（原版 0x4195AA 的底圖，字改正體）：照原版排在右下角，橫向疊在背景上，直向放在背景下方。 */
     private fun drawButtons(canvas: Canvas) {
         val camp = idle?.camp ?: return
-        val labels = ArrayList<String>()
-        if (CampButton.SORTIE in camp) labels += SORTIE
-        if (CampButton.WAREHOUSE in camp) labels += "倉庫"
-        if (CampButton.BUY in camp) labels += "買"
-        if (CampButton.SELL in camp) labels += "賣"
-        if (story.canSave) labels += SAVE
-        if (labels.isEmpty()) return
-        // 放在背景下方；下方不夠高（橫向）就疊在背景底部
-        val h = overlay.text.textSize * 1.3f + 24f
-        val top = minOf(stage.bottom + 16f, height - h - 16f)
-        buttons = labels.zip(overlay.buttons(canvas, labels, width - 24f, top))
+        val list = ArrayList<CampArt>()
+        if (CampButton.SORTIE in camp) list += CampArt.SORTIE
+        if (CampButton.WAREHOUSE in camp) list += CampArt.EQUIP
+        if (CampButton.BUY in camp) list += CampArt.BUY
+        if (CampButton.SELL in camp) list += CampArt.SELL
+        if (story.canSave) list += CampArt.SAVE
+        if (list.isEmpty()) return
+        val gap = 4 * kit.dp
+        // 至少 56 dp；畫面夠大時跟原版一樣是背景寬的 50/640
+        val size = maxOf(56 * kit.dp, stage.width() * 56 / 640)
+        val portrait = height > width
+        val top = if (portrait) minOf(stage.bottom + 12 * kit.dp, height - size - gap) else minOf(stage.bottom, height.toFloat()) - size - gap
+        var x = (if (portrait) (width + list.size * (size + gap) - gap) / 2 else minOf(stage.right, width.toFloat()) - gap)
+        buttons = list.asReversed().map { b ->
+            val r = RectF(x - size, top, x, top + size)
+            kit.camp(canvas, r, b)
+            x -= size + gap
+            b to r
+        }
     }
 
     companion object {
         private const val MS_PER_STEP = 70L
         private const val MAX_WALK_MS = 2500L
-        private const val SORTIE = "出陣"
-        private const val SAVE = "存檔"
         private val WALK_CYCLE = intArrayOf(0, 1, 0, 2)
     }
 }

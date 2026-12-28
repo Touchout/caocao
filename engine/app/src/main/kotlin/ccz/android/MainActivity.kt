@@ -7,12 +7,9 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.ListView
 import android.widget.ProgressBar
-import android.widget.ScrollView
 import android.widget.TextView
 import kotlin.concurrent.thread
 
@@ -56,7 +53,7 @@ class MainActivity : Activity() {
                 }
             }
             runOnUiThread {
-                result.onSuccess { showTitle() }.onFailure { showWelcome(it.message ?: it.toString()) }
+                result.onSuccess { kit = null; showTitle() }.onFailure { showWelcome(it.message ?: it.toString()) }
             }
         }
     }
@@ -64,26 +61,31 @@ class MainActivity : Activity() {
     /** 目前的子畫面（讀檔清單、關卡清單）按返回回到標題。 */
     private var sub = false
 
+    /** 原版介面素材（讀好遊戲檔才有）。 */
+    private var kit: UiKit? = null
+
     private fun showTitle() {
         sub = false
-        val title = label("曹操傳").apply { textSize = 40f; gravity = Gravity.CENTER; setTextColor(Color.rgb(255, 220, 120)) }
-        fun item(s: String, size: Float, onClick: () -> Unit) = Button(this).apply {
-            text = s
-            textSize = size
-            setOnClickListener { onClick() }
+        kit?.let { showTitle(it); return }
+        setContentView(label("載入中…"))
+        thread {
+            val result = runCatching {
+                val (files, _) = Game.load(this)
+                UiKit(this, Art(files))
+            }
+            runOnUiThread {
+                result.onSuccess { kit = it; showTitle(it) }.onFailure { showWelcome("遊戲檔讀取失敗（${it.message}），請重新匯入") }
+            }
         }
-        val column = column(title,
-            item("新遊戲", 22f) { startActivity(Intent(this, GameActivity::class.java)) },
-            item("讀取進度", 22f) { loadSaves() },
-            item("關卡測試", 14f) { loadStages() },
-            item("重新匯入遊戲資料夾", 14f) { pickFolder() })
-        column.gravity = Gravity.CENTER
-        column.setPadding(96, 16, 96, 16)
-        setContentView(ScrollView(this).apply {
-            isFillViewport = true
-            setBackgroundColor(Color.BLACK)
-            addView(column)
-        })
+    }
+
+    private fun showTitle(kit: UiKit) {
+        setContentView(TitleView(this, kit, listOf(
+            TitleArt.NEW to { startActivity(Intent(this, GameActivity::class.java)) },
+            TitleArt.LOAD to { loadSaves() },
+            TitleArt.STAGE to { loadStages() },
+            TitleArt.IMPORT to { pickFolder() },
+        )))
     }
 
     private fun loadSaves() {
@@ -97,7 +99,7 @@ class MainActivity : Activity() {
                         showScreen("還沒有任何存檔。\n原版的存檔要在匯入遊戲資料夾時一起複製進來（SV 資料夾），可以回標題重新匯入。", "返回") { showTitle() }
                         return@onSuccess
                     }
-                    showList(entries.map { it.label }) { pos ->
+                    showList("讀取進度", entries.map { it.label }) { pos ->
                         startActivity(Intent(this, GameActivity::class.java).putExtra(GameActivity.EXTRA_SAVE, entries[pos].file.absolutePath))
                     }
                 }.onFailure { showWelcome("遊戲檔讀取失敗（${it.message}），請重新匯入") }
@@ -110,20 +112,8 @@ class MainActivity : Activity() {
         if (sub) showTitle() else @Suppress("DEPRECATION") super.onBackPressed()
     }
 
-    private fun showList(items: List<String>, onPick: (Int) -> Unit) {
-        val list = ListView(this).apply {
-            setBackgroundColor(Color.BLACK)
-            fitsSystemWindows = true
-            adapter = object : ArrayAdapter<String>(this@MainActivity, android.R.layout.simple_list_item_1, items) {
-                override fun getView(position: Int, convertView: View?, parent: ViewGroup) =
-                    (super.getView(position, convertView, parent) as TextView).apply {
-                        setTextColor(Color.WHITE)
-                        textSize = 18f
-                    }
-            }
-            setOnItemClickListener { _, _, pos, _ -> onPick(pos) }
-        }
-        setContentView(list)
+    private fun showList(title: String, items: List<String>, onPick: (Int) -> Unit) {
+        setContentView(listScreen(kit ?: return, title, items, onPick, "返回") { showTitle() })
     }
 
     private fun loadStages() {
@@ -148,7 +138,7 @@ class MainActivity : Activity() {
     }
 
     private fun showStages(stages: List<Int>, labels: List<String>) {
-        showList(labels) { pos ->
+        showList("關卡測試", labels) { pos ->
             startActivity(Intent(this, BattleActivity::class.java).putExtra(BattleActivity.EXTRA_STAGE, stages[pos]))
         }
     }

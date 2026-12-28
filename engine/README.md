@@ -20,6 +20,10 @@
 遊戲目錄路徑或檔名有中文時，JVM 要用 UTF-8 locale（`LC_ALL=C.UTF-8`）；路徑本身最好用 ASCII（可以建符號連結）。
 Maven Central 常回 429，`settings.gradle.kts` 先走 Google 的 Maven Central 鏡像。
 
+介面圖的改字遮罩在 `app/src/main/assets/ui/`，用 `python3 tools/make_ui_glyphs.py` 重產
+（需要 `fonts-arphic-uming fonts-arphic-ukai fonts-noto-cjk-extra`）；原圖對照：
+`./gradlew :desktop:uiCompare --args="<遊戲目錄> <app/src/main/assets/ui> <輸出.png>"`。
+
 ## 安裝到手機
 
 1. 把整個遊戲資料夾放到手機上（例如「下載」資料夾），安裝 APK。

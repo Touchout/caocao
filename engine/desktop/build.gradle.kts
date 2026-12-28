@@ -67,3 +67,11 @@ tasks.register<JavaExec>("textScan") {
     jvmArgs("-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dsun.jnu.encoding=UTF-8")
     environment("LC_ALL", "C.UTF-8")
 }
+
+// 改字介面圖的原圖對照
+tasks.register<JavaExec>("uiCompare") {
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("ccz.desktop.UiCompareKt")
+    jvmArgs("-Djava.awt.headless=true", "-Dfile.encoding=UTF-8", "-Dsun.jnu.encoding=UTF-8")
+    environment("LC_ALL", "C.UTF-8")
+}

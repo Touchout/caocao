@@ -1,11 +1,9 @@
 package ccz.android
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.graphics.Color
 import android.os.Bundle
 import android.widget.TextView
-import android.widget.Toast
 import ccz.battle.BattleSession
 import ccz.battle.BattleSetup
 import ccz.data.ClassTables
@@ -38,26 +36,15 @@ class BattleActivity : Activity() {
         }
     }
 
-    /** 暫時的出陣畫面：從曹操軍武將（編號 0–101）勾選，最多 [slots] 人；強制出場的、曹操預設勾選。 */
+    /** 暫時的出陣畫面：從曹操軍武將（編號 0–101）挑，最多 [slots] 人；曹操和強制出場的一定出。 */
     private fun pickSortie(slots: Int, candidates: List<Pair<Int, String>>, forced: List<Int>) {
-        val checked = BooleanArray(candidates.size) { i -> candidates[i].first == 0 || candidates[i].first in forced }
-        AlertDialog.Builder(this)
-            .setTitle("出陣（最多 $slots 人，測試用）")
-            .setMultiChoiceItems(candidates.map { it.second }.toTypedArray(), checked) { dialog, which, isChecked ->
-                if (isChecked && checked.count { it } > slots) {
-                    checked[which] = false
-                    (dialog as AlertDialog).listView.setItemChecked(which, false)
-                    Toast.makeText(this, "最多 $slots 人", Toast.LENGTH_SHORT).show()
-                } else {
-                    checked[which] = isChecked
-                }
-            }
-            .setPositiveButton("出陣") { _, _ ->
-                val sortie = candidates.indices.filter { checked[it] }.map { candidates[it].first }
-                start(sortie.ifEmpty { listOf(0) })
-            }
-            .setOnCancelListener { finish() }
-            .show()
+        val kit = UiKit(this, Art(Game.files))
+        val list = candidates.map { (id, name) -> SortieUnit(id, name, "", null, id == 0 || id in forced) }
+            .sortedByDescending { it.forced }
+        setContentView(SortieView(this, kit, list, maxOf(slots, list.count { it.forced }), { chosen ->
+            val sortie = list.filter { it.forced || it.id in chosen }.map { it.id }.sorted()
+            start(sortie.ifEmpty { listOf(0) })
+        }, { finish() }))
     }
 
     private fun start(sortie: List<Int>) {
@@ -70,14 +57,14 @@ class BattleActivity : Activity() {
             // View（GestureDetector）要在主執行緒建立
             runOnUiThread {
                 result.onSuccess { (files, session) ->
-                    setContentView(BattleView(this, session, Art(files), {
+                    setContentView(Art(files).let { art -> BattleView(this, session, art, UiKit(this, art), {
                         var e = session.next()
                         if (e == null && session.flow == null && session.battle != null) {
                             session.startTurns()    // 開戰處理跑完，進入回合（原版 0x44EEE5）
                             e = session.next()
                         }
                         e?.let(StoryEvent::Show)
-                    }))
+                    }) })
                 }
                     .onFailure { e -> setContentView(message("無法載入 S_%03d：\n".format(stage) + e.message)) }
             }

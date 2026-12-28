@@ -23,7 +23,7 @@ import ccz.anim.UnitSheet
 import ccz.data.HexzMap.Companion.TILE
 
 /** 把演出的 [AnimFrame] 畫到 Canvas（跟桌面版 AnimRender 同樣的規則）。素材從玩家資料檔讀。 */
-class AnimPainter(private val assets: AnimAssets) {
+class AnimPainter(private val assets: AnimAssets, private val kit: UiKit? = null) {
     private val units = HashMap<Pair<UnitSheet, Int>, Bitmap?>()
     private val images = HashMap<Pair<EffectId, Int>, Bitmap?>()
     private val strips = HashMap<EffectId, Bitmap?>()
@@ -109,34 +109,36 @@ class AnimPainter(private val assets: AnimAssets) {
         f.window?.let { window(canvas, it, mapWidth) }
     }
 
+    /** 目標旁的 HP 視窗：原版底紋與花紋邊，HP／MP 圖示用 U_select[17]。 */
     private fun window(canvas: Canvas, w: HpWindow, mapWidth: Int) {
         val x = w.x.coerceAtMost(mapWidth - 156).toFloat()
         val y = w.y.toFloat()
-        paint.style = Paint.Style.FILL
-        paint.color = Color.argb(230, 16, 16, 40)
-        canvas.drawRect(x, y, x + 152, y + 60, paint)
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 2f
-        paint.color = Color.rgb(200, 180, 120)
-        canvas.drawRect(x, y, x + 152, y + 60, paint)
+        val r = RectF(x, y, x + 152, y + 64)
+        if (kit != null) kit.panel(canvas, r) else {
+            paint.style = Paint.Style.FILL
+            paint.color = Color.rgb(212, 208, 200)
+            canvas.drawRect(r, paint)
+        }
         paint.style = Paint.Style.FILL
         text.style = Paint.Style.FILL
         text.textAlign = Paint.Align.LEFT
-        text.color = Color.WHITE
-        text.textSize = 16f
-        canvas.drawText(w.name, x + 8, y + 18, text)
-        bar(canvas, x + 8, y + 26, "HP", w.hp, w.maxHp, Color.rgb(220, 60, 60))
-        bar(canvas, x + 8, y + 42, "MP", w.mp, w.maxMp, Color.rgb(70, 120, 230))
+        text.color = UiKit.INK
+        text.textSize = 15f
+        canvas.drawText(w.name, x + 10, y + 20, text)
+        bar(canvas, x + 10, y + 26, 0, w.hp, w.maxHp, Color.rgb(200, 40, 40))
+        bar(canvas, x + 10, y + 43, 1, w.mp, w.maxMp, Color.rgb(50, 90, 200))
         text.textAlign = Paint.Align.CENTER
     }
 
-    private fun bar(canvas: Canvas, x: Float, y: Float, label: String, v: Long, max: Long, color: Int) {
-        text.textSize = 12f
-        canvas.drawText("$label $v/$max", x + 70, y + 9, text)
-        paint.color = Color.rgb(60, 60, 60)
-        canvas.drawRect(x, y, x + 64, y + 9, paint)
+    private fun bar(canvas: Canvas, x: Float, y: Float, icon: Int, v: Long, max: Long, color: Int) {
+        paint.alpha = 255
+        kit?.statIcons?.getOrNull(icon)?.let { canvas.drawBitmap(it, null, RectF(x, y - 1, x + 14, y + 13), paint) }
+        paint.color = Color.rgb(90, 80, 66)
+        canvas.drawRect(x + 17, y + 1, x + 75, y + 10, paint)
         paint.color = color
-        canvas.drawRect(x, y, x + 64f * v.coerceIn(0, max) / max.coerceAtLeast(1), y + 9, paint)
+        canvas.drawRect(x + 17, y + 1, x + 17 + 58f * v.coerceIn(0, max) / max.coerceAtLeast(1), y + 10, paint)
+        text.textSize = 12f
+        canvas.drawText("$v/$max", x + 80, y + 10, text)
     }
 
     /** 回合切換（畫面座標）：棋盤格網點逐欄蓋上／擦掉，置中大字兩層描邊。 */

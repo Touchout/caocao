@@ -48,6 +48,17 @@
   `:app:assembleDebug` 通過；**沒在 Android 裝置／模擬器上跑過**，沒出 APK 給使用者（v0.8 不實測）。
 - 推測與簡化見 `docs/battle.md`「戰鬥演出」→「實作（v0.8）」。
 
+## v0.8 介面（2026-12-28，完成；沒出 APK）
+
+- [x] 原版介面素材接進 App：`app/UiKit.kt`（素材與元件）、`Screens.kt`、`SortieView.kt`；`core/ui/ExeImages.kt`（PE 點陣圖／游標）。
+- [x] 使用者要求「全部正體、不能有簡體字，圖上的字照原圖樣式重畫」：`core/ui/Relabel.kt` 執行時在原圖上合成，
+  字形遮罩由 `tools/make_ui_glyphs.py` 產生（`app/src/main/assets/ui/`，不含原版素材；字型與授權見 formats.md）。
+  對照圖 `./gradlew :desktop:uiCompare` → `out/shots/v080-ui-text-compare.png`。
+- 驗證：模擬器截圖 `out/shots/v080-ui-*.png`；`:app:assembleDebug` 通過；`:core:test` 只有 2 個已知缺口失敗。戰鬥結果與演出時間沒改。
+- 沒驗證：HP 視窗新樣式與 GAME OVER 沒截到圖。
+- 未處理：`E5/Mmap.e5` 有成人向裸露圖（部分人物外觀像未成年），檢查圖上文字時看到前幾頁就停了，其餘沒看；
+  頭像 `Face.e5` 也沒逐張檢查（已知有一張梗圖帶字「叉出去」，繁簡同形）。要不要處理這些劇情圖由使用者決定。
+
 ## token 用量（`tools/token_usage.py`，依模型）
 
 | 範圍 | 模型 | 呼叫 | 輸出 | 快取讀 | 快取寫 | 等效輸入* |

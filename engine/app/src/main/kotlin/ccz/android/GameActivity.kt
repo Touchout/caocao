@@ -2,18 +2,20 @@ package ccz.android
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Bundle
-import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
-import android.widget.CheckBox
-import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import ccz.anim.AnimAssets
+import ccz.anim.UnitSheet
+import ccz.battle.BattleSetup
 import ccz.battle.Deployment
+import ccz.battle.Direction
+import ccz.battle.Side
+import ccz.battle.Sprites
 import ccz.data.Characters
 import ccz.data.ClassTables
 import ccz.story.StoryEvent
@@ -25,6 +27,7 @@ import java.util.concurrent.Executors
 interface GameScreen {
     val story: StorySession
     val art: Art
+    val kit: UiKit
     /** 在背景執行緒跑劇本（事件檢查可能要一點時間），結果回到主執行緒。 */
     fun <T> run(work: () -> T, done: (T) -> Unit)
     /** 劇本換了（下一關、戰敗、結束）。 */
@@ -45,6 +48,8 @@ class GameActivity : Activity(), GameScreen {
     override lateinit var story: StorySession
         private set
     override lateinit var art: Art
+        private set
+    override lateinit var kit: UiKit
         private set
     private val worker = Executors.newSingleThreadExecutor()
     private var city: CityView? = null
@@ -68,6 +73,7 @@ class GameActivity : Activity(), GameScreen {
                 val (files, data) = Game.load(this)
                 val tables = ClassTables(files)
                 art = Art(files)
+                kit = UiKit(this, art)
                 story = if (path == null) StorySession(files, data, tables)
                 else StorySession.load(files, data, tables, File(path).readBytes(), Saves.settings(this))
                 story.next()
@@ -94,7 +100,7 @@ class GameActivity : Activity(), GameScreen {
                 if (e.name.startsWith("S_")) {
                     city = null
                     val session = story.battle!!
-                    val view = BattleView(this, session, art, { story.next() }, this)
+                    val view = BattleView(this, session, art, kit, { story.next() }, this)
                     battle = view
                     setContentView(view)
                 } else {
@@ -103,15 +109,25 @@ class GameActivity : Activity(), GameScreen {
                     view.post { view.advance() }
                 }
             }
-            StoryEvent.GameOver -> over("戰鬥失敗")
+            StoryEvent.GameOver -> gameOver()
             StoryEvent.End -> over("後面沒有劇本了，遊戲到此結束")
             else -> {}
         }
     }
 
+    private fun gameOver() {
+        covering = null
+        setContentView(GameOverView(this, kit) { finish() })
+    }
+
+    /** 訊息＋「回到標題」。遊戲檔還沒讀好（沒有介面素材）時用系統對話框。 */
     private fun over(text: String) {
-        AlertDialog.Builder(this).setMessage(text).setCancelable(false)
-            .setPositiveButton("回到標題") { _, _ -> finish() }.show()
+        if (!::kit.isInitialized) {
+            AlertDialog.Builder(this).setMessage(text).setCancelable(false)
+                .setPositiveButton("回到標題") { _, _ -> finish() }.show()
+            return
+        }
+        showCovering(confirmBox(kit, text, listOf("回到標題" to { finish() })))
     }
 
     private fun fail(text: String) {
@@ -132,57 +148,20 @@ class GameActivity : Activity(), GameScreen {
     }
 
     private fun sortieView(plan: Deployment.Sortie): View {
-        val chosen = LinkedHashSet<Int>()
-        val boxes = ArrayList<Pair<Int, CheckBox>>()
-        val title = label("", 20f)
-        fun refresh() {
-            title.text = "出陣：已選 ${plan.forced.size + chosen.size} / ${plan.max} 人"
-            val full = chosen.size >= plan.free
-            boxes.forEach { (c, b) -> b.isEnabled = c !in plan.forced && (!full || c in chosen) }
-        }
-        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        for (c in plan.forced.distinct() + plan.candidates) {
-            val box = CheckBox(this).apply {
-                text = describe(c) + if (c in plan.forced) "　［必須出陣］" else ""
-                setTextColor(Color.WHITE)
-                textSize = 18f
-                setPadding(8, 16, 8, 16)
-                isChecked = c in plan.forced
-                setOnCheckedChangeListener { _, on ->
-                    if (c in plan.forced) return@setOnCheckedChangeListener
-                    if (on) chosen += c else chosen -= c
-                    refresh()
-                }
+        val painter = AnimPainter(AnimAssets(art.files, story.mem))
+        val list = (plan.forced.distinct() + plan.candidates).map { c ->
+            val at = Characters.addr(story.mem, c)
+            val index = BattleSetup.spriteIndex(story.data, c, story.mem.u8(at + 0x2B), Side.PLAYER, emptyMap())
+            val sprite = painter.unit(UnitSheet.MOV, index)?.let {
+                Bitmap.createBitmap(it, 0, Sprites.standFrame(Direction.SOUTH).index * it.width, it.width, it.width)
             }
-            boxes += c to box
-            list.addView(box)
+            SortieUnit(c, Game.tw(story.data.characters[c].name), "Lv ${story.mem.u8(at + 0x2C)}", sprite, c in plan.forced)
         }
-        refresh()
-        val bar = LinearLayout(this).apply {
-            gravity = Gravity.END
-            addView(button("返回") { uncover() })
-            addView(button("出陣") {
-                story.pressSortie(chosen.toList())
-                uncover()
-                city?.advance()
-            })
-        }
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(12, 12, 28))
-            setPadding(32, 32, 32, 16)
-            fitsSystemWindows = true
-            addView(title)
-            addView(ScrollView(this@GameActivity).apply { addView(list) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-            addView(bar)
-        }
-    }
-
-    private fun describe(c: Int): String {
-        val data = story.data
-        val at = Characters.addr(story.mem, c)
-        val cls = data.classNames.getOrElse(story.mem.u8(at + 0x2B)) { "" }
-        return "${Game.tw(data.characters[c].name)}　${Game.tw(cls)}　Lv ${story.mem.u8(at + 0x2C)}"
+        return SortieView(this, kit, list, plan.max, { chosen ->
+            story.pressSortie(chosen)
+            uncover()
+            city?.advance()
+        }, { uncover() })
     }
 
     // ---------- 存檔 ----------
@@ -196,14 +175,15 @@ class GameActivity : Activity(), GameScreen {
             val f = Saves.slot(this, i)
             "存檔 ${i + 1}　" + (if (f.exists()) Saves.describe(f, story.data) ?: "（損壞）" else "（空）")
         }
-        AlertDialog.Builder(this).setTitle("存檔")
-            .setItems(labels.toTypedArray()) { _, i ->
-                if (!Saves.slot(this, i).exists()) save(i)
-                else AlertDialog.Builder(this).setMessage("覆蓋存檔 ${i + 1}？")
-                    .setPositiveButton("覆蓋") { _, _ -> save(i) }.setNegativeButton("取消", null).show()
+        showCovering(listScreen(kit, "存檔", labels, { i ->
+            if (!Saves.slot(this, i).exists()) save(i)
+            else {
+                var box: View? = null
+                fun close() { box?.let { (it.parent as? ViewGroup)?.removeView(it) } }
+                box = confirmBox(kit, "覆蓋存檔 ${i + 1}？", listOf("覆蓋" to { close(); save(i) }, "取消" to { close() }))
+                addContentView(box, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             }
-            .setNegativeButton("取消", null)
-            .show()
+        }, "取消", { uncover() }))
     }
 
     private fun save(slot: Int) {
@@ -211,6 +191,7 @@ class GameActivity : Activity(), GameScreen {
             val bytes = story.save(Saves.now()) ?: error("現在不能存檔")
             Saves.write(this, slot, bytes)
         }
+        uncover()
         val text = if (r.isSuccess) "已存到存檔 ${slot + 1}" else "存檔失敗：${r.exceptionOrNull()?.message}"
         Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
     }
@@ -232,6 +213,7 @@ class GameActivity : Activity(), GameScreen {
     // ---------- 共用 ----------
 
     private fun showCovering(v: View) {
+        uncover()
         covering = v
         addContentView(v, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         v.isClickable = true
@@ -245,25 +227,13 @@ class GameActivity : Activity(), GameScreen {
     @Deprecated("Activity 的舊 API，這個專案沒有用 AndroidX Activity")
     override fun onBackPressed() {
         if (covering != null) { uncover(); return }
-        AlertDialog.Builder(this).setMessage("回到標題？沒有存檔的進度會消失。")
-            .setPositiveButton("回到標題") { _, _ -> finish() }.setNegativeButton("繼續遊戲", null).show()
+        if (!::kit.isInitialized) { finish(); return }
+        showCovering(confirmBox(kit, "回到標題？沒有存檔的進度會消失。", listOf("回到標題" to { finish() }, "繼續遊戲" to { uncover() })))
     }
 
     override fun onDestroy() {
         super.onDestroy()
         worker.shutdown()
-    }
-
-    private fun label(s: String, size: Float) = TextView(this).apply {
-        text = s
-        textSize = size
-        setTextColor(Color.rgb(255, 220, 120))
-    }
-
-    private fun button(s: String, onClick: () -> Unit) = Button(this).apply {
-        text = s
-        textSize = 18f
-        setOnClickListener { onClick() }
     }
 
     private fun message(s: String) = TextView(this).apply {

@@ -48,6 +48,7 @@ class BattleView(
     context: Context,
     private val session: BattleSession,
     private val art: Art,
+    private val kit: UiKit,
     /** 取下一個事件（在背景執行緒呼叫）：劇情模式是 StorySession.next，關卡測試是 BattleSession。 */
     private val source: () -> StoryEvent?,
     /** 劇情模式（null = 關卡測試）。 */
@@ -61,13 +62,16 @@ class BattleView(
     private val inverse = Matrix()
     private val sprites = HashMap<Pair<Int, Sprites.Frame>, Bitmap?>()
     private val assets by lazy { AnimAssets(art.files, session.mem) }
-    private val painter by lazy { AnimPainter(assets) }
+    private val painter by lazy { AnimPainter(assets, kit) }
     private val anim by lazy { BattleAnim(session.mem, session.data, assets, session.battle?.imageOverrides ?: emptyMap()) }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val grey = Paint().apply { colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) }); alpha = 200 }
-    private val overlay = ScriptOverlay(session.data) { art.face(session.face(it)) }
+    private val overlay = ScriptOverlay(session.data, kit) { art.face(session.face(it)) }
     private val text = overlay.text
-    private val nameText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 220, 120); textSize = 40f; isFakeBoldText = true }
+    private val nameText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = UiKit.NAME; textSize = 40f; isFakeBoldText = true }
+    private val pixel = Paint()
+    /** 血條：依格號記最近一次靜止時的 HP 比例（演出中不更新，免得先露出結果）。 */
+    private val hpShown = HashMap<Int, Float>()
     private var saveRect = RectF()
     private val endTurnRect = RectF()
     private val guideRect = RectF()
@@ -273,8 +277,8 @@ class BattleView(
             return
         }
         menu?.let { m ->
-            val i = overlay.optionAt(sx, sy)
-            if (i >= 0) m.items[i].second()
+            val i = menuRects.indexOfFirst { it.contains(sx, sy) }
+            if (i >= 0) m.items.getOrNull(i)?.action?.invoke()
             return
         }
         camera.invert(inverse)
@@ -317,36 +321,75 @@ class BattleView(
 
     // ---------- 我軍行動選單 ----------
 
-    private class Menu(val title: String, val items: List<Pair<String, () -> Unit>>)
+    /** 指令選單的一項；[icon] 是 U_select[30] 的格號（−1 = 沒有圖示），[action] null = 還沒實作或目前不能用（灰掉）。 */
+    private class Item(val label: String, val icon: Int, val action: (() -> Unit)?)
+    private class Menu(val items: List<Item>, val unit: BattleUnit)
     private class Aiming(val unit: BattleUnit, val strategy: Int, val targets: List<Int>)
     private var menu: Menu? = null
     private var aiming: Aiming? = null
+    private val menuRects = ArrayList<RectF>()
 
-    /** 移動完（或原地）：攻擊／策略／待機。原版的指令選單 0x452DE9。 */
+    /** 移動完（或原地）的指令選單：原版對話框 0x117（0x452DE9）的八個項目，沒做的灰掉。 */
     private fun openMenu(u: BattleUnit) {
         val b = battle ?: return
         val f = b.field
         val slotU = ccz.battle.Units.unit(u.slot)
-        val items = ArrayList<Pair<String, () -> Unit>>()
         val attack = f.fight.targets(slotU)
-        if (attack.isNotEmpty()) items += "攻擊" to { aim(u, 0xFF, attack) }
         val castable = f.cast.menu(slotU).filter { f.cast.targets(slotU, it).isNotEmpty() }
-        if (castable.isNotEmpty()) items += "策略" to { strategyMenu(u, castable) }
-        items += "待機" to { finishAction(u) }
+        val items = listOf(
+            Item("攻擊", 0, if (attack.isEmpty()) null else ({ aim(u, 0xFF, attack) })),
+            Item("策略", 1, if (castable.isEmpty()) null else ({ strategyMenu(u, castable) })),
+            Item("道具", 2, null),
+            Item("交換", 6, null),
+            Item("圍攻", 5, null),
+            Item("必殺", 4, null),
+            Item("待機", 3) { finishAction(u) },
+            Item("取消", -1, null),
+        )
         range = null
         selected = u
-        menu = Menu(Game.tw(data.characters.getOrNull(u.character)?.name ?: ""), items)
+        menu = Menu(items, u)
         invalidate()
     }
 
     private fun strategyMenu(u: BattleUnit, list: List<Int>) {
         val f = battle?.field ?: return
         val slotU = ccz.battle.Units.unit(u.slot)
-        val items = list.take(9).map { s ->
-            "${Game.tw(f.cast.name(s))}　MP ${f.strategies.cost(s)}" to { aim(u, s, f.cast.targets(slotU, s)) }
-        } + ("返回" to { openMenu(u) })
-        menu = Menu("策略", items)
+        val items = list.map { s ->
+            Item("${Game.tw(f.cast.name(s))}　MP ${f.strategies.cost(s)}", 1) { aim(u, s, f.cast.targets(slotU, s)) }
+        } + Item("返回", -1) { openMenu(u) }
+        menu = Menu(items, u)
         invalidate()
+    }
+
+    /** 選單放在選到的單位對面那一側；項目放不下一欄就分欄，每項高至少 48 dp。 */
+    private fun drawMenu(canvas: Canvas, m: Menu) {
+        menuRects.clear()
+        val dp = kit.dp
+        val top = topInset() + 8 * dp
+        val room = height - top - 16 * dp
+        val rowH = 48 * dp
+        val pad = 10 * dp
+        val perColumn = maxOf(1, ((room - 2 * pad) / rowH).toInt())
+        val columns = (m.items.size + perColumn - 1) / perColumn
+        val rows = minOf(perColumn, (m.items.size + columns - 1) / columns)
+        val labelW = m.items.maxOf { text.measureText(it.label) }
+        val colW = minOf(maxOf(160 * dp, labelW + 84 * dp), (width - 2 * pad - 8 * dp) / columns)
+        val w = columns * colW + 2 * pad
+        val h = rows * rowH + 2 * pad
+        val p = floatArrayOf((m.unit.x + 0.5f) * TILE, (m.unit.y + 0.5f) * TILE)
+        camera.mapPoints(p)
+        val left = if (p[0] > width / 2) maxOf(4 * dp, minOf(p[0] - TILE * 2 - w, width * 0.12f))
+        else minOf(width - w - 4 * dp, maxOf(p[0] + TILE * 2, width * 0.88f - w))
+        val y = top + (room - h) / 2
+        kit.panel(canvas, RectF(left, y, left + w, y + h))
+        m.items.forEachIndexed { i, item ->
+            val x = left + pad + (i / rows) * colW
+            val iy = y + pad + (i % rows) * rowH
+            val r = RectF(x, iy, x + colW, iy + rowH)
+            kit.button(canvas, r, item.label, text.textSize, kit.commandIcons.getOrNull(item.icon), item.action != null)
+            menuRects += r
+        }
     }
 
     private fun aim(u: BattleUnit, strategy: Int, targets: List<Int>) {
@@ -421,16 +464,17 @@ class BattleView(
 
     /** 上方的「誰 攻擊」、下方的策略名／升級訊息。 */
     private fun drawCaptions(canvas: Canvas, f: AnimFrame) {
-        val lineH = text.textSize * 1.3f
+        val h = text.textSize * 1.3f + 24 * kit.dp
         fun box(t: String, top: Float) {
-            paint.style = Paint.Style.FILL
-            paint.color = Color.argb(200, 0, 0, 0)
-            val w = text.measureText(t) + 48f
-            canvas.drawRect((width - w) / 2, top, (width + w) / 2, top + lineH + 16f, paint)
-            canvas.drawText(t, (width - w) / 2 + 24f, top + lineH, text)
+            val w = minOf(text.measureText(t) + 64 * kit.dp, width.toFloat())
+            val r = RectF((width - w) / 2, top, (width + w) / 2, top + h)
+            kit.panel(canvas, r)
+            text.textAlign = Paint.Align.CENTER
+            canvas.drawText(t, r.centerX(), r.centerY() + text.textSize * 0.36f, text)
+            text.textAlign = Paint.Align.LEFT
         }
-        f.title?.let { box(it, topInset() + 12f) }
-        f.message?.let { box(it, height - lineH - 48f) }
+        f.title?.let { box(it, topInset() + 8 * kit.dp) }
+        f.message?.let { box(it, height - h - 16 * kit.dp) }
     }
 
     private fun animateWalk(unit: BattleUnit, path: List<Pair<Int, Int>>, done: () -> Unit) {
@@ -518,13 +562,13 @@ class BattleView(
             val bmp = sprite(b, u, Sprites.standFrame(u.direction)) ?: continue
             val p = if (u.side == Side.PLAYER && u.moved) grey else paint.apply { alpha = 255 }
             canvas.drawBitmap(bmp, (u.x * TILE).toFloat(), (u.y * TILE).toFloat(), p)
-            drawSideBar(canvas, u.side, u.x * TILE.toFloat(), u.y * TILE.toFloat())
+            drawHpBar(canvas, b, u.slot, u.side, u.x * TILE.toFloat(), u.y * TILE.toFloat())
         }
         walk?.let { (u, path, t) -> drawWalking(canvas, b, u, path, t) }
         frame?.let { f ->
             for (s in f.units) {
                 painter.sprite(canvas, s)
-                if (s.alpha == 100) drawSideBar(canvas, Side.entries[s.side], s.px.toFloat(), s.py.toFloat())
+                if (s.alpha == 100) drawHpBar(canvas, b, s.slot, Side.entries[s.side], s.px.toFloat(), s.py.toFloat())
             }
             camera.invert(inverse)
             val c = floatArrayOf(width / 2f, height / 2f)
@@ -538,6 +582,10 @@ class BattleView(
             paint.strokeWidth = 3f
             paint.color = Color.YELLOW
             canvas.drawRect(tileRect(x, y), paint)
+            // 原版游標（箭頭），尖端指在格子中央
+            kit.cursor?.let { (c, hx, hy) ->
+                canvas.drawBitmap(c, (x + 0.6f) * TILE - hx, (y + 0.6f) * TILE - hy, pixel)
+            }
         }
         canvas.restore()
     }
@@ -551,51 +599,74 @@ class BattleView(
         val x = (ax + (bx - ax) * f) * TILE
         val y = (ay + (by - ay) * f) * TILE
         sprite(b, u, Sprites.walkFrame(d, (t * 4).toInt()))?.let { canvas.drawBitmap(it, x, y, null) }
-        drawSideBar(canvas, u.side, x, y)
+        drawHpBar(canvas, b, u.slot, u.side, x, y)
     }
 
-    private fun drawSideBar(canvas: Canvas, side: Side, x: Float, y: Float) {
+    /**
+     * 單位下方的血條：原版框 U_select[15]（0x43EC55，畫在單位 y+43），填色寬 = HP×40／上限、高 3；顏色用陣營色。
+     */
+    private fun drawHpBar(canvas: Canvas, b: Battle, slot: Int, side: Side, x: Float, y: Float) {
+        if (playing == null && !busy) {
+            val u = b.field.cueUnit(slot)
+            hpShown[slot] = u.hp.coerceIn(0, u.maxHp).toFloat() / u.maxHp.coerceAtLeast(1)
+        }
+        kit.hpFrame?.let { canvas.drawBitmap(it, x, y + TILE - 5, pixel) }
         paint.style = Paint.Style.FILL
         paint.color = SIDE_COLORS.getValue(side)
-        canvas.drawRect(x + 2f, y + TILE - 6f, x + TILE - 2f, y + TILE - 2f, paint)
+        val ratio = hpShown[slot] ?: 1f
+        val w = if (ratio <= 0f) 0f else maxOf(1f, 40 * ratio)
+        canvas.drawRect(x + 4, y + TILE - 4, x + 4 + w, y + TILE - 1, paint)
     }
 
     /** 劇本事件：對話框、訊息、選擇題。 */
     private fun drawScript(canvas: Canvas) {
-        overlay.draw(canvas, event ?: return, width, height)
+        overlay.draw(canvas, event ?: return, width, height, atTop = ::dialogueOnTop, inset = topInset())
+    }
+
+    /** 說話的單位在畫面下半部時，對話框放上面（跟城內一樣的規則）。 */
+    private fun dialogueOnTop(speaker: Int?): Boolean {
+        val u = speaker?.let { battle?.unitOf(it) } ?: return false
+        val p = floatArrayOf((u.x + 0.5f) * TILE, (u.y + 0.5f) * TILE)
+        camera.mapPoints(p)
+        return p[1] > height / 2
     }
 
     private fun drawHud(canvas: Canvas) {
         val lineH = text.textSize * 1.3f
-        if (info.isNotEmpty()) {
-            paint.style = Paint.Style.FILL
-            paint.color = Color.argb(190, 0, 0, 0)
-            canvas.drawRect(0f, height - lineH * info.size - 24f, width.toFloat(), height.toFloat(), paint)
-            info.forEachIndexed { i, line -> canvas.drawText(line, 24f, height - lineH * (info.size - i - 1) - 24f, text) }
+        if (info.isNotEmpty() && menu == null) {
+            val pad = 14 * kit.dp
+            val top = height - lineH * info.size - 2 * pad
+            kit.panel(canvas, RectF(0f, top, width.toFloat(), height.toFloat()))
+            val size = text.textSize
+            val widest = info.maxOf { text.measureText(it) }
+            if (widest > width - 2 * pad) text.textSize = size * (width - 2 * pad) / widest
+            info.forEachIndexed { i, line -> canvas.drawText(line, pad, top + pad + size + lineH * i - 4f, text) }
+            text.textSize = size
         }
         val labels = listOfNotNull("存檔".takeIf { game != null && session.playerPhase }, "情報", "結束回合")
-        val rects = overlay.buttons(canvas, labels, width - 24f, topInset() + 24f)
+        val rects = overlay.buttons(canvas, labels, width - 8 * kit.dp, topInset() + 8 * kit.dp)
         endTurnRect.set(rects[rects.size - 1])
         guideRect.set(rects[rects.size - 2])
         saveRect = if (rects.size > 2) rects[0] else RectF()
-        menu?.let { m ->
-            overlay.options(canvas, m.items.map { it.first }, width, height)
-        }
+        menu?.let { drawMenu(canvas, it) }
         guidePage?.let { drawGuide(canvas, it) }
     }
 
-    private fun linesPerPage() = maxOf(1, ((height - 160f - topInset()) / (text.textSize * 1.3f)).toInt())
+    private fun linesPerPage() = maxOf(1, ((height - 120 * kit.dp - topInset()) / (text.textSize * 1.4f)).toInt())
 
     /** 歷史情報（劇本用 0x16 寫進來的攻略），點一下換頁，最後一頁再點關閉。 */
     private fun drawGuide(canvas: Canvas, page: Int) {
         val lines = guideLines
         val per = linesPerPage()
-        paint.style = Paint.Style.FILL
-        paint.color = Color.argb(235, 10, 10, 30)
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
-        canvas.drawText("歷史情報　（${page + 1} / ${(lines.size + per - 1) / per}）點一下繼續", 48f, topInset() + 72f, nameText)
+        val dp = kit.dp
+        kit.panel(canvas, RectF(0f, topInset(), width.toFloat(), height.toFloat()))
+        canvas.drawText("歷史情報　（${page + 1} / ${(lines.size + per - 1) / per}）點一下繼續", 24 * dp, topInset() + 40 * dp, nameText)
+        val size = text.textSize
         lines.drop(page * per).take(per).forEachIndexed { i, l ->
-            canvas.drawText(l, 48f, topInset() + 140f + text.textSize * 1.3f * i, text)
+            val w = text.measureText(l)
+            if (w > width - 48 * dp) text.textSize = size * (width - 48 * dp) / w
+            canvas.drawText(l, 24 * dp, topInset() + 72 * dp + size * 1.4f * i, text)
+            text.textSize = size
         }
     }
 

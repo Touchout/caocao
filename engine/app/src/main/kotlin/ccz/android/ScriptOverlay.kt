@@ -2,49 +2,46 @@ package ccz.android
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import ccz.data.GameData
 import ccz.script.ScriptEvent
 
-/** 劇本的對話框、訊息、選擇題（城內與戰場共用）。 */
-class ScriptOverlay(private val data: GameData, private val face: (Int) -> Bitmap?) {
-    val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 40f }
-    private val nameText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 220, 120); textSize = 40f; isFakeBoldText = true }
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+/**
+ * 劇本的對話框、訊息、選擇題（城內與戰場共用）。
+ *
+ * 對話框照原版（0x42D3F5）：120×120 頭像＋344×84 的框（U_select[9] 頭像在左、[10] 頭像在右），整組等比放大。
+ * 換人說話時左右交替（原版 0x42D5B0 在說話者改變時翻轉 [0x48E864]）；說話的人在畫面下半部時框放上面，否則放下面。
+ */
+class ScriptOverlay(private val data: GameData, private val kit: UiKit, private val face: (Int) -> Bitmap?) {
+    /** 一般文字（深色，畫在原版底紋上）。 */
+    val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = UiKit.INK; textSize = 40f }
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = UiKit.INK }
+    private val nameText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = UiKit.NAME; isFakeBoldText = true }
+    private val bitmap = Paint(Paint.FILTER_BITMAP_FLAG)
     val optionRects = ArrayList<RectF>()
 
+    private var lastSpeaker: Any? = null
+    private var lastEvent: ScriptEvent? = null
+    private var faceLeft = false
+
+    private val dp get() = kit.dp
+
     fun resize(w: Int, h: Int) {
-        // 直向螢幕比較窄，字跟著縮，一行對話才放得下
-        val size = minOf(40f, minOf(w, h) / 27f)
-        text.textSize = size
-        nameText.textSize = size
+        // 直向螢幕比較窄，字跟著縮
+        text.textSize = minOf(18 * dp, maxOf(minOf(w, h) / 27f, 12 * dp))
     }
 
     /** 點在第幾個選項上（−1 = 沒有）。 */
     fun optionAt(x: Float, y: Float) = optionRects.indexOfFirst { it.contains(x, y) }
 
-    fun draw(canvas: Canvas, e: ScriptEvent, width: Int, height: Int) {
+    /**
+     * [atTop] 給「這個說話者的對話框要不要放上面」；[stage] 是遊戲畫面在螢幕上的範圍（框放在它的上緣或下緣附近）。
+     */
+    fun draw(canvas: Canvas, e: ScriptEvent, width: Int, height: Int, stage: RectF? = null, atTop: (Int?) -> Boolean = { false }, inset: Float = 0f) {
         optionRects.clear()
-        val lineH = text.textSize * 1.35f
-        paint.style = Paint.Style.FILL
         when (e) {
-            is ScriptEvent.Dialogue -> {
-                val lines = Game.tw(e.text).split('\n')
-                val boxH = maxOf(FACE + 48f, lineH * (lines.size + 1) + 48f)
-                val top = height - boxH
-                paint.color = Color.argb(215, 10, 10, 30)
-                canvas.drawRect(0f, top, width.toFloat(), height.toFloat(), paint)
-                var x = 24f
-                e.speaker?.let(face)?.let {
-                    canvas.drawBitmap(it, null, RectF(24f, top + 24f, 24f + FACE, top + 24f + FACE), null)
-                    x += FACE + 24f
-                }
-                val name = Game.tw(e.speaker?.let { data.characters.getOrNull(it)?.name } ?: e.name)
-                canvas.drawText(name, x, top + 24f + nameText.textSize, nameText)
-                lines.forEachIndexed { i, l -> canvas.drawText(l.trim(), x, top + 24f + nameText.textSize + lineH * (i + 1), text) }
-            }
+            is ScriptEvent.Dialogue -> dialogue(canvas, e, width, height, stage, atTop(e.speaker), inset)
             is ScriptEvent.Message -> message(canvas, Game.tw(e.text), width, height)
             is ScriptEvent.Choice -> options(canvas, e.options.map { Game.tw(it) }, width, height)
             is ScriptEvent.YesNo -> options(canvas, listOf("是", "否"), width, height)
@@ -52,53 +49,90 @@ class ScriptOverlay(private val data: GameData, private val face: (Int) -> Bitma
         }
     }
 
+    private fun dialogue(canvas: Canvas, e: ScriptEvent.Dialogue, width: Int, height: Int, stage: RectF?, top: Boolean, inset: Float) {
+        if (e !== lastEvent) {
+            lastEvent = e
+            val who: Any = e.speaker ?: e.name
+            if (who != lastSpeaker) {
+                lastSpeaker = who
+                faceLeft = !faceLeft
+            }
+        }
+        val image = e.speaker?.let(face)
+        val left = faceLeft || image == null
+        // 整組 464×120（頭像 120＋框 344）
+        val s = minOf((width - 4 * dp) / 464f, height * 0.42f / 120f, 3 * dp)
+        val x = (width - 464 * s) / 2
+        val area = stage ?: RectF(0f, 0f, width.toFloat(), height.toFloat())
+        val y = if (top) maxOf(area.top + 8 * s, inset + 4 * dp) else minOf(area.bottom - 128 * s, height - 120 * s - 4 * dp).coerceAtLeast(inset)
+        val frameX = if (left) x + 120 * s else x
+        val frameY = y + 24 * s
+        (if (left) kit.dialogLeft else kit.dialogRight)?.let {
+            canvas.drawBitmap(it, null, RectF(frameX, frameY, frameX + 344 * s, frameY + 84 * s), bitmap)
+        } ?: kit.panel(canvas, RectF(frameX, frameY, frameX + 344 * s, frameY + 84 * s))
+        image?.let {
+            val fx = if (left) x else x + 344 * s
+            canvas.drawBitmap(it, null, RectF(fx, y, fx + 120 * s, y + 120 * s), bitmap)
+        }
+
+        val name = Game.tw(e.speaker?.let { data.characters.getOrNull(it)?.name } ?: e.name)
+        val lines = Game.tw(e.text).split('\n').map { it.trim() }
+        // 原版字 16 px、框高 84：名字加三行；行多或行長就縮字
+        var size = 14.5f * s
+        line.textSize = size
+        val widest = lines.maxOf { line.measureText(it) }
+        val room = (344 - 30) * s
+        if (widest > room) size *= room / widest
+        val pitch = minOf(17 * s, 56 * s / maxOf(1, lines.size))
+        line.textSize = minOf(size, pitch / 1.12f)
+        nameText.textSize = 14.5f * s
+        canvas.drawText(name, frameX + 15 * s, frameY + 20 * s, nameText)
+        lines.forEachIndexed { i, l -> canvas.drawText(l, frameX + 15 * s, frameY + 22 * s + pitch * (i + 1), line) }
+    }
+
     fun message(canvas: Canvas, s: String, width: Int, height: Int) {
         val lineH = text.textSize * 1.35f
         val lines = s.split('\n')
-        val w = (lines.maxOf { text.measureText(it) } + 96f).coerceAtMost(width - 48f)
-        val h = lineH * lines.size + 64f
+        val widest = lines.maxOf { text.measureText(it) }
+        val w = (widest + 72 * dp).coerceIn(minOf(240 * dp, width - 8f), width - 8f)
+        val h = lineH * lines.size + 40 * dp
         val r = RectF((width - w) / 2, (height - h) / 2, (width + w) / 2, (height + h) / 2)
-        paint.style = Paint.Style.FILL
-        paint.color = Color.argb(225, 20, 20, 40)
-        canvas.drawRoundRect(r, 20f, 20f, paint)
-        lines.forEachIndexed { i, l -> canvas.drawText(l, r.left + 48f, r.top + 32f + text.textSize + lineH * i, text) }
+        kit.panel(canvas, r)
+        val size = text.textSize
+        val room = w - 40 * dp
+        if (widest > room) text.textSize = size * room / widest
+        text.textAlign = Paint.Align.CENTER
+        lines.forEachIndexed { i, l -> canvas.drawText(l, r.centerX(), r.top + 20 * dp + size + lineH * i, text) }
+        text.textAlign = Paint.Align.LEFT
+        text.textSize = size
     }
 
     fun options(canvas: Canvas, options: List<String>, width: Int, height: Int) {
         optionRects.clear()
-        val w = (options.maxOf { text.measureText(it) } + 120f).coerceAtLeast(360f).coerceAtMost(width - 16f)
-        val h = text.textSize * 1.35f + 40f
+        val h = maxOf(52 * dp, text.textSize * 2.2f)
+        val w = (options.maxOf { text.measureText(it) } + 80 * dp).coerceAtLeast(240 * dp).coerceAtMost(width - 24 * dp)
         // 選項多、螢幕矮時壓縮間距
-        val gap = 20f.coerceAtMost((height - options.size * h) / (options.size + 1)).coerceAtLeast(2f)
-        var y = (height - options.size * (h + gap)) / 2
-        paint.style = Paint.Style.FILL
+        val gap = (12 * dp).coerceAtMost((height - options.size * h) / (options.size + 1)).coerceAtLeast(2f)
+        var y = (height - options.size * (h + gap) + gap) / 2
+        kit.panel(canvas, RectF((width - w) / 2 - 12 * dp, y - 12 * dp, (width + w) / 2 + 12 * dp, y + options.size * (h + gap) - gap + 12 * dp))
         for (o in options) {
             val r = RectF((width - w) / 2, y, (width + w) / 2, y + h)
-            paint.color = Color.argb(230, 40, 40, 80)
-            canvas.drawRoundRect(r, 20f, 20f, paint)
-            canvas.drawText(o, r.left + 60f, r.centerY() + text.textSize / 3, text)
+            kit.button(canvas, r, o, text.textSize)
             optionRects += r
             y += h + gap
         }
     }
 
-    /** 一排按鈕（由右往左排）；回傳每個按鈕的位置。 */
+    /** 一排按鈕（由右往左排，高至少 48 dp）；回傳每個按鈕的位置。 */
     fun buttons(canvas: Canvas, labels: List<String>, right: Float, top: Float): List<RectF> {
         var x = right
-        val lineH = text.textSize * 1.3f
+        val h = maxOf(48 * dp, text.textSize * 2.2f)
         return labels.asReversed().map { label ->
-            val w = text.measureText(label) + 48f
-            val r = RectF(x - w, top, x, top + lineH + 24f)
-            paint.style = Paint.Style.FILL
-            paint.color = Color.argb(215, 40, 40, 60)
-            canvas.drawRoundRect(r, 16f, 16f, paint)
-            canvas.drawText(label, r.left + 24f, r.bottom - 12f - lineH * 0.25f, text)
-            x = r.left - 24f
+            val w = maxOf(72 * dp, text.measureText(label) + 28 * dp)
+            val r = RectF(x - w, top, x, top + h)
+            kit.button(canvas, r, label, text.textSize)
+            x = r.left - 8 * dp
             r
         }.asReversed()
-    }
-
-    companion object {
-        private const val FACE = 180f
     }
 }
